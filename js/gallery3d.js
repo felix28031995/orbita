@@ -140,6 +140,8 @@ export class Gallery {
     this.accent = new THREE.Color('#ff5a36'); this.accentT = this.accent.clone();
     this.accent2 = new THREE.Color('#3ec6ff');
     this.quality = 'high';
+    // Телефон: облегчённый режим (меньше пыли, без отражений, плотность пикселей ≤1.5) — плавность важнее
+    this.mobile = matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     this.gyro = new THREE.Vector2(); this.gyroT = new THREE.Vector2();
     this.holeWorld = null; this.burst = null; this.shock = null;
     addEventListener('deviceorientation', e => { if (e.gamma == null) return; this.gyroT.set(clamp(e.gamma / 35, -1, 1) * 0.6, clamp((e.beta - 45) / 35, -1, 1) * 0.5); this.gyroOn = true; });
@@ -180,7 +182,7 @@ export class Gallery {
      Звёздная пыль живёт в поле течений: обтекает курсор вихрем, сдувается при быстрой прокрутке,
      а во время захвата карточки закручивается в аккреционный диск чёрной дыры и падает в неё. */
   _buildParticles() {
-    const N = this.quality === 'low' ? 700 : 2400;
+    const N = this.quality === 'low' ? 700 : this.mobile ? 800 : 2400;
     this.pN = N;
     const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), seed = new Float32Array(N), heat = new Float32Array(N), size = new Float32Array(N);
     for (let i = 0; i < N; i++) { this._spawn(pos, i, true); seed[i] = Math.random(); size[i] = 0.5 + Math.pow(Math.random(), 3) * 2.2; }
@@ -579,7 +581,7 @@ export class Gallery {
   resize() {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
     const touch = matchMedia('(pointer: coarse)').matches; // телефон: экран 3x, но выше 2 глаз не различит, а батарея и нагрев — да
-    const dpr = Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : touch ? 2 : 1.75) * (this.dprScale || 1);
+    const dpr = Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : (touch || this.mobile) ? 1.5 : 1.75) * (this.dprScale || 1);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -598,7 +600,7 @@ export class Gallery {
     if (c.consuming) return;
     const vis = ad < 9.5 && show > 0.02;
     g.visible = vis;
-    c.refl.visible = vis && this.quality !== 'low';
+    c.refl.visible = vis && this.quality !== 'low' && !this.mobile;
     if (!vis) return;
     if (!c.loaded && !c.loading) (this._want ||= new Set()).add(c);
     // Появление

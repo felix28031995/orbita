@@ -87,7 +87,7 @@ let db = null, saveTimer = null;
 const listeners = new Set();
 const IDB = globalThis.__orbitaIDB; // { get(key), set(key, val), del(key), keys() }
 function empty() {
-  return { schema: SCHEMA, createdAt: new Date().toISOString(), items: [], settings: { tmdbKey: '', kpKey: '', rawgKey: '', sound: true, soundVol: 70, soundPack: 'revolver', quality: 'high', autoRefresh: true, proxyUrl: '' }, activity: [], recsCache: null, seeded: true };
+  return { schema: SCHEMA, createdAt: new Date().toISOString(), items: [], settings: { tmdbKey: '', kpKey: '', rawgKey: '', sound: true, soundVol: 70, soundPack: 'classic', quality: 'high', autoRefresh: true, proxyUrl: '' }, activity: [], recsCache: null, seeded: true };
 }
 function migrate(d) {
   let v = d.schema || 1;
@@ -127,13 +127,14 @@ module.exports = {
 };
 __defs["images"] = function (module, exports, require) {
 'use strict';
-// Изображения в веб-версии: не скачиваем на диск, а проверяем, что картинка грузится в браузере
-// (и по возможности разрешает CORS — иначе её нельзя положить в 3D-текстуру). Храним ссылку.
+// Изображения в веб-версии: не скачиваем, а проверяем, что картинка открывается, и храним ссылку.
+// В 3D картинки идут через wsrv.nl (он даёт CORS), поэтому проверка CORS здесь не нужна.
+// Все кандидаты проверяются параллельно — добавление не ждёт медленные или битые ссылки по очереди.
 const inflight = new Map();
-function probe(u, cors) {
+function probe(u, ms = 7000) {
   return new Promise(res => {
-    const im = new Image(); if (cors) im.crossOrigin = 'anonymous';
-    const t = setTimeout(() => res(null), 20000);
+    const im = new Image();
+    const t = setTimeout(() => { im.src = ''; res(null); }, ms);
     im.onload = () => { clearTimeout(t); res({ w: im.naturalWidth, h: im.naturalHeight }); };
     im.onerror = () => { clearTimeout(t); res(null); };
     im.referrerPolicy = 'no-referrer'; im.src = u;
@@ -143,26 +144,26 @@ async function cache(u, { minW = 80 } = {}) {
   if (!u || !/^https:\/\//.test(u)) return null;
   if (inflight.has(u)) return inflight.get(u);
   const p = (async () => {
-    let r = await probe(u, true), cors = true;
-    if (!r) { r = await probe(u, false); cors = false; }
+    const r = await probe(u);
     if (!r || (r.w && r.w < minW)) return null;
-    return { url: u, file: null, w: r.w, h: r.h, cors };
+    return { url: u, file: null, w: r.w, h: r.h, cors: true };
   })().finally(() => inflight.delete(u));
   inflight.set(u, p);
   return p;
 }
-// Первое подходящее из кандидатов; картинки с CORS в приоритете (они работают и в 3D)
+// Первое по порядку из подходящих: запускаем все сразу, ждём только до первого рабочего по приоритету
 async function cacheFirst(urls, opts) {
-  let fallback = null;
-  for (const u of urls.filter(Boolean)) { const r = await cache(u, opts); if (r?.cors) return r; if (r && !fallback) fallback = r; }
-  return fallback;
+  const list = [...new Set(urls.filter(Boolean))];
+  const ps = list.map(u => cache(u, opts));
+  for (const p of ps) { const r = await p; if (r) return r; }
+  return null;
 }
 function saveDataUrl(dataUrl) { return /^data:image\//i.test(dataUrl || '') ? { url: dataUrl, file: null, w: 0, h: 0, cors: true, upload: true } : null; }
 function fileToDataUrl() { return null; }
 function mimeOf() { return 'image/jpeg'; }
 function allowedUrl(u) { return /^https:\/\//.test(u || ''); }
 function hashOf(u) { let h = 0; for (const c of String(u)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(16); }
-module.exports = { init() {}, dir: () => '', cache, cacheFirst, sniff: () => null, saveDataUrl, fileToDataUrl, mimeOf, allowedUrl, hashOf };
+module.exports = { lazy: true, init() {}, dir: () => '', cache, cacheFirst, sniff: () => null, saveDataUrl, fileToDataUrl, mimeOf, allowedUrl, hashOf };
 
 };
 __defs["providers"] = function (module, exports, require) {
@@ -547,12 +548,15 @@ async function cinemeta(type, imdb) {
 
 async function buildScreen(imdb, kindHint, settings = {}, hint = {}) {
   let kind = kindHint || hint.kind || null;
+  // Независимые запросы — параллельно (на телефоне каждый круг в сеть стоит дорого)
+  const pWd = safe(wdByProp('P345', imdb));
+  const pCmGuess = kind ? cinemeta(kind === 'series' ? 'series' : 'movie', imdb).catch(() => null) : null;
   const sugg = await imdbById(imdb);
   if (!kind) kind = sugg?.kind || 'movie';
-  let cm = await cinemeta(kind === 'series' ? 'series' : 'movie', imdb);
+  let cm = pCmGuess ? await pCmGuess : await cinemeta(kind === 'series' ? 'series' : 'movie', imdb);
   if (!cm) { cm = await cinemeta(kind === 'series' ? 'movie' : 'series', imdb); if (cm) kind = cm.type === 'series' ? 'series' : 'movie'; }
 
-  const wd = await safe(wdByProp('P345', imdb));
+  const wd = await pWd;
   const ruTitleWiki = wd?.sitelinks?.ruwiki?.title;
   const enTitleWiki = wd?.sitelinks?.enwiki?.title;
   const [genreLabels, introRu, tvm] = await Promise.all([
@@ -1484,13 +1488,14 @@ async function resolveSource(c) {
 
 async function cacheImages(built, prev = {}) {
   const imgs = built.images || {};
-  const poster = await images.cacheFirst(imgs.posterCandidates || [], { minW: 150, minBytes: 4000 }) || prev.poster || null;
-  const backdrop = await images.cacheFirst(imgs.backdropCandidates || [], { minW: 300, minBytes: 4000 }) || prev.backdrop || null;
+  const [p, b] = await Promise.all([images.cacheFirst(imgs.posterCandidates || [], { minW: 150, minBytes: 4000 }), images.cacheFirst(imgs.backdropCandidates || [], { minW: 300, minBytes: 4000 })]);
+  const poster = p || prev.poster || null, backdrop = b || prev.backdrop || null;
   return { poster, backdrop, screens: prev.screens || [], screenUrls: imgs.screenshots || [] };
 }
 
 async function cacheScreens(item) {
   const urls = item.images?.screenUrls || [];
+  if (images.lazy) { item.images.screens = urls.slice(0, 10).map(u => ({ url: u, file: null, w: 0, h: 0 })); if (urls.length) { store.save(); emit('item', item); } return; }
   const out = [];
   for (const u of urls.slice(0, 10)) { const r = await images.cache(u, { minW: 300, minBytes: 4000 }); if (r) out.push(r); }
   if (out.length) { item.images.screens = out; store.save(); emit('item', item); }

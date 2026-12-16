@@ -1,5 +1,5 @@
 // Подготовка постеров: единый формат 2:3 без обрезки и искажений + извлечение цвета
-import { imgUrl, title, KIND, statusLabel, esc, perfMark } from './util.js';
+import { imgUrl, webImg, title, KIND, statusLabel, esc, perfMark } from './util.js';
 
 const W = 400, H = 600, R = 18; // логическая сетка рисования
 const SC = 1.6; // реальное разрешение текстуры 640×960 — постер чёткий даже на активной карте крупным планом
@@ -9,9 +9,14 @@ const imgCache = new Map();
 export function loadImage(src) {
   if (!src) return Promise.resolve(null);
   if (imgCache.has(src)) return imgCache.get(src);
+  // Веб: сначала уменьшенная копия с CORS (без неё WebGL не примет картинку с чужого сайта), потом оригинал
+  const alt = webImg(src, 640);
+  if (alt !== src) { const p = loadImage1(alt).then(i => i || loadImage1(src)); imgCache.set(src, p); return p; }
+  const p = loadImage1(src); imgCache.set(src, p); return p;
+}
+function loadImage1(src) {
   // decode() — распаковка картинки в фоновом потоке, а не во время отрисовки кадра
   const p = new Promise(res => { const i = new Image(); i.decoding = 'async'; if (/^https?:/.test(src)) i.crossOrigin = 'anonymous'; i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => res(i)); i.onerror = () => res(null); i.src = src; });
-  imgCache.set(src, p);
   return p;
 }
 

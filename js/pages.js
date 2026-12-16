@@ -513,7 +513,7 @@ export async function renderSettings(root) {
     <section class="panel"><h2>Интерфейс</h2>
       <label class="switch"><input type="checkbox" name="sound" ${s.sound ? 'checked' : ''}><i></i><span>Звуки интерфейса</span></label>
       <div class="snd-row"><span>Громкость</span><input type="range" name="soundVol" min="0" max="100" step="1" value="${s.soundVol ?? 70}"><b class="snd-val">${s.soundVol ?? 70}%</b></div>
-      <div class="snd-row"><span>Звук прокрутки</span><div class="seg snd-pack">${Object.entries(SOUND_PACKS).map(([k, v]) => `<button type="button" data-pack="${k}" class="${(s.soundPack || 'revolver') === k ? 'on' : ''}">${v}</button>`).join('')}</div><button type="button" class="btn ghost small" data-snd-test>Послушать</button></div>
+      <div class="snd-row"><span>Звук прокрутки</span><div class="seg snd-pack">${Object.entries(SOUND_PACKS).map(([k, v]) => `<button type="button" data-pack="${k}" class="${(s.soundPack || 'classic') === k ? 'on' : ''}">${v}</button>`).join('')}</div><button type="button" class="btn ghost small" data-snd-test>Послушать</button></div>
       <label class="switch"><input type="checkbox" name="lowfx" ${s.quality === 'low' ? 'checked' : ''}><i></i><span>Экономный режим графики (для слабых видеокарт)</span></label>
       <h3>Горячие клавиши</h3>
       <dl class="keys-help"><dt>← →</dt><dd>листать орбиту</dd><dt>Enter</dt><dd>открыть произведение</dd><dt>Пробел</dt><dd>рассмотреть карточку</dd><dt>N</dt><dd>добавить</dd><dt>/</dt><dd>поиск по коллекции</dd><dt>1 2 3</dt><dd>3D · сетка · список</dd><dt>R</dt><dd>рулетка вечера</dd><dt>F</dt><dd>в избранное</dd><dt>D</dt><dd>завершить текущее</dd></dl>

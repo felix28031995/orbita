@@ -40,7 +40,7 @@ export const API = {
 export async function load() {
   const st = await API.state();
   Object.assign(S, { items: st.items, settings: st.settings, activity: st.activity, version: st.version, dataDir: st.dataDir, seeding: st.seeding });
-  window.__sound = !!S.settings.sound; window.__vol = (S.settings.soundVol ?? 70) / 100; window.__pack = S.settings.soundPack || 'revolver';
+  window.__sound = !!S.settings.sound; window.__vol = (S.settings.soundVol ?? 70) / 100; window.__pack = S.settings.soundPack || 'classic';
   bus.emit('items');
   return st;
 }

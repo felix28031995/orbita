@@ -1,11 +1,11 @@
 // Сетка и список: DOM-карточки с 3D-наклоном, бликом, перетаскиванием в портал
-import { esc, title, origTitle, imgUrl, KIND, statusLabel, progressOf, releaseCountdown, num, bus, runtimeLabel, STATUS, isAwaited, rarityOf, RARITY, RAR_COLOR } from './util.js';
+import { thumb, esc, title, origTitle, imgUrl, KIND, statusLabel, progressOf, releaseCountdown, num, bus, runtimeLabel, STATUS, isAwaited, rarityOf, RARITY, RAR_COLOR } from './util.js';
 import { I, kindIcon } from './icons.js';
 import { enableDomDrag } from './portal.js';
 import { S, patch } from './state.js';
 
 export function posterHTML(it, cls = '') {
-  const src = imgUrl(it.images?.poster);
+  const src = thumb(imgUrl(it.images?.poster));
   return `<div class="poster ${cls}" ${src ? `style="--bg:url('${src}')"` : ''}>
     ${src ? `<img class="poster-img" src="${src}" alt="" loading="lazy" decoding="async" draggable="false">` : `<div class="poster-ph"><span>${esc(title(it))}</span></div>`}
     <i class="glare"></i>

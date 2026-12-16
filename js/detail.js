@@ -1,5 +1,5 @@
 // Страница произведения: интерактивная карточка с данными, трекерами и заметками
-import { $, esc, title, origTitle, imgUrl, KIND, STATUS, STATUS_VERB, num, fmtDate, runtimeLabel, hoursLabel, plural, releaseCountdown, daysUntil, debounce, bus, toast, sfx, today, thumb, clamp } from './util.js';
+import { $, esc, title, origTitle, imgUrl, KIND, STATUS, STATUS_VERB, num, fmtDate, runtimeLabel, hoursLabel, plural, releaseCountdown, daysUntil, debounce, bus, toast, sfx, today, thumb, webImg, clamp } from './util.js';
 import { I, kindIcon } from './icons.js';
 import { S, API, patch, upsert } from './state.js';
 import { posterHTML } from './views.js';
@@ -60,7 +60,7 @@ function render(first) {
     if (!current.pending) { current.pending = true; ae.addEventListener('blur', () => setTimeout(() => { if (current) { current.pending = false; render(false); } }, 150), { once: true }); }
     return;
   }
-  const backdrop = imgUrl(it.images?.backdrop) || imgUrl(it.images?.poster);
+  const backdrop = webImg(imgUrl(it.images?.backdrop) || imgUrl(it.images?.poster), 1280);
   const shots = (it.images?.screens || []).map(imgUrl).filter(Boolean);
   const shotsRemote = !shots.length ? (it.images?.screenUrls || []).map(thumb) : [];
   const allShots = shots.length ? shots : shotsRemote;

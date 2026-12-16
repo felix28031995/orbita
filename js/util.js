@@ -16,7 +16,10 @@ export const statusLabel = (it) => (STATUS_VERB[it.kind]?.[it.status]) || STATUS
 export const title = it => it?.meta?.titleRu || it?.meta?.titleOrig || 'Без названия';
 export const origTitle = it => (it?.meta?.titleRu && it?.meta?.titleOrig && it.meta.titleOrig !== it.meta.titleRu) ? it.meta.titleOrig : '';
 export const imgUrl = im => im?.file ? '/img/' + im.file : (im?.url || null);
-export const thumb = u => u ? (window.ORBITA_WEB ? u : '/api/thumb?u=' + encodeURIComponent(u)) : '';
+// Веб-версия: внешние картинки идут через бесплатный CDN-ресайзер wsrv.nl — он отдаёт CORS (нужно для 3D-текстур)
+// и уменьшает картинку под экран (быстрее грузится и меньше памяти на айфоне)
+export const webImg = (u, w = 640) => (window.ORBITA_WEB && /^https?:\/\//.test(u || '') && !/\/\/wsrv\.nl\//.test(u)) ? 'https://wsrv.nl/?url=' + encodeURIComponent(u) + '&w=' + w + '&we&output=jpg&q=85' : u;
+export const thumb = u => u ? (window.ORBITA_WEB ? webImg(u, 360) : '/api/thumb?u=' + encodeURIComponent(u)) : '';
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 export function plural(n, one, few, many) {
@@ -154,7 +157,7 @@ export function sfx(type, { force = false } = {}) {
   if (!window.__sound && !force) return;
   try {
     ctx();
-    const P = PACKS[window.__pack] || PACKS.revolver;
+    const P = PACKS[window.__pack] || PACKS.classic;
     if (P[type]) return P[type]();
     const S = { open: [300, 600, .08, .25], whoosh: [600, 60, .12, .9], ding: [880, 1320, .08, .5], drop: [200, 40, .15, .6] }[type] || [440, 440, .05, .1];
     tone(0, S[0], S[1], S[2] * 1.5, S[3], type === 'whoosh' || type === 'drop' ? 'sawtooth' : 'sine');
