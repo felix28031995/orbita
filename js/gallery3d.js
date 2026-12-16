@@ -104,9 +104,19 @@ void main(){
   float pm = smoothstep(1.05, 0.15, length(p * vec2(0.75, 1.0)));
   col = mix(col, col + po * 0.2, uHas * pm);
   // Зерно
-  col += (hash(uv * uRes + fract(uTime)) - 0.5) * 0.018;
   float vig = smoothstep(1.25, 0.35, length(p));
   gl_FragColor = vec4(col * vig, 1.0);
+  #include <colorspace_fragment>
+}`;
+// Фон считается в отдельной текстуре в 1/3 разрешения (он и так мягкий, разницы не видно),
+// а на экран выводится одним дешёвым проходом с зерном в полном разрешении. Самая тяжёлая часть кадра — в ~9 раз дешевле.
+const bgCompFS = `
+uniform sampler2D tBg; uniform vec2 uRes; uniform float uTime; varying vec2 vUv;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5); }
+void main(){
+  vec3 col = texture2D(tBg, vUv).rgb;
+  col += (hash(vUv * uRes + fract(uTime)) - 0.5) * 0.012;
+  gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }`;
 const floorFS = `
@@ -142,11 +152,12 @@ export class Gallery {
     this.quality = 'high';
     // Телефон: облегчённый режим (меньше пыли, без отражений, плотность пикселей ≤1.5) — плавность важнее
     this.mobile = matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    document.body.classList.toggle('lite', this.mobile);
     this.gyro = new THREE.Vector2(); this.gyroT = new THREE.Vector2();
     this.holeWorld = null; this.burst = null; this.shock = null;
     addEventListener('deviceorientation', e => { if (e.gamma == null) return; this.gyroT.set(clamp(e.gamma / 35, -1, 1) * 0.6, clamp((e.beta - 45) / 35, -1, 1) * 0.5); this.gyroOn = true; });
     this.reflectMat = new THREE.Matrix4().makeScale(1, -1, 1).premultiply(new THREE.Matrix4().makeTranslation(0, 2 * FLOOR_Y, 0));
-    this.geo = new THREE.PlaneGeometry(CARD_W, CARD_H, 24, 36);
+    this.geo = new THREE.PlaneGeometry(CARD_W, CARD_H, this.mobile ? 10 : 24, this.mobile ? 15 : 36);
     this.edgeGeo = new THREE.BoxGeometry(CARD_W * 0.975, CARD_H * 0.985, 0.03);
     this.ring = new THREE.Group(); this.scene.add(this.ring);
     this.ring.rotation.x = 0.06;
@@ -162,8 +173,13 @@ export class Gallery {
     const bgMat = new THREE.ShaderMaterial({ vertexShader: frontVS, fragmentShader: bgFS, depthWrite: false, uniforms: { uTime: { value: 0 }, uA: { value: this.accent }, uB: { value: this.accent2 }, uRes: { value: new THREE.Vector2(1, 1) }, uMouse: { value: this.mouseS }, uP0: { value: null }, uP1: { value: null }, uMix: { value: 1 }, uHas: { value: 0 } } });
     this.bg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat);
     this.bg.frustumCulled = false; this.bg.renderOrder = -10;
-    bgMat.vertexShader = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.9999, 1.0); }`;
-    this.scene.add(this.bg);
+    const fsVS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.9999, 1.0); }`;
+    bgMat.vertexShader = fsVS;
+    this.bgScene = new THREE.Scene(); this.bgScene.add(this.bg);
+    this.bgRT = new THREE.WebGLRenderTarget(64, 64, { type: (this.renderer.extensions.has('EXT_color_buffer_half_float') || this.renderer.extensions.has('EXT_color_buffer_float')) ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false, stencilBuffer: false });
+    this.bgComp = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: fsVS, fragmentShader: bgCompFS, depthWrite: false, depthTest: false, uniforms: { tBg: { value: this.bgRT.texture }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } } }));
+    this.bgComp.frustumCulled = false; this.bgComp.renderOrder = -10;
+    this.scene.add(this.bgComp);
     // Пол
     const floorMat = new THREE.ShaderMaterial({ vertexShader: frontVS, fragmentShader: floorFS, transparent: true, depthWrite: false, uniforms: { uA: { value: this.accent } } });
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 30), floorMat);
@@ -581,7 +597,7 @@ export class Gallery {
   resize() {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
     const touch = matchMedia('(pointer: coarse)').matches; // телефон: экран 3x, но выше 2 глаз не различит, а батарея и нагрев — да
-    const dpr = Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : (touch || this.mobile) ? 1.5 : 1.75) * (this.dprScale || 1);
+    const dpr = Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : (touch || this.mobile) ? 2 : 1.75) * (this.dprScale || 1);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -589,6 +605,7 @@ export class Gallery {
     this.baseZ = w / h < 0.8 ? 12.5 : w / h < 1.2 ? 10.5 : 9.2;
     this.camera.updateProjectionMatrix();
     this.bg.material.uniforms.uRes.value.set(w, h);
+    if (this.bgComp) { this.bgComp.material.uniforms.uRes.value.set(w * dpr, h * dpr); this.bgRT.setSize(Math.max(32, Math.round(w / 3)), Math.max(32, Math.round(h / 3))); }
   }
 
   _layout(c, i, t, dt) {
@@ -680,7 +697,7 @@ export class Gallery {
     if (now - P.t0 < 1500 || P.n < 30) return;
     const avg = P.sum / P.n; this._pstat = { n: 0, sum: 0, t0: now };
     const cur = this.dprScale || 1;
-    const next = avg > 24 && avg < 60 ? Math.max(devicePixelRatio > 1.3 ? 0.85 : 1, cur - 0.075) : avg < 13 && cur < 1 ? Math.min(1, cur + 0.1) : cur;
+    const next = avg > 24 && avg < 60 ? Math.max(this.mobile ? 1 : devicePixelRatio > 1.3 ? 0.85 : 1, cur - 0.075) : avg < 13 && cur < 1 ? Math.min(1, cur + 0.1) : cur;
     if (next !== cur) { this.dprScale = next; this.resize(); }
     this.fps = Math.round(1000 / avg);
   }
@@ -775,6 +792,11 @@ export class Gallery {
     this.ring.updateMatrixWorld(true);
     for (const c of this.cards.values()) if (c.refl.visible) { c.refl.matrix.multiplyMatrices(this.reflectMat, c.front.matrixWorld); c.refl.matrixWorldNeedsUpdate = true; }
     const tC = performance.now();
+    if (this.bgComp) {
+      this.bgComp.material.uniforms.uTime.value = t;
+      // фон меняется медленно: на телефоне перерисовываем его через кадр
+      if (!this.mobile || !(this._bgN = (this._bgN || 0) + 1) || this._bgN % 2) { this.renderer.setRenderTarget(this.bgRT); this.renderer.render(this.bgScene, cam); this.renderer.setRenderTarget(null); }
+    }
     this.renderer.render(this.scene, cam);
     const tD = performance.now();
     this._seg = { sim: +(tB - tA).toFixed(1), lay: +(tC - tB).toFixed(1), gl: +(tD - tC).toFixed(1) };

@@ -978,3 +978,10 @@ body.web .lan, body.web .backups-dir { display: none; }
   .tt-info { text-align: center; } .tt-acts { justify-content: center; }
   .tt-r { grid-template-columns: repeat(5, 1fr); gap: 6px; }
 }
+
+/* Телефон: размытие под панелями поверх 3D пересчитывается каждый кадр и съедает видеокарту айфона.
+   Заменяем его плотной подложкой (выглядит так же, стоит ноль) и убираем лишний слой шума (он уже есть в 3D-фоне). */
+body.lite { --glass: rgba(14, 15, 20, .86); --glass2: rgba(22, 23, 30, .9); }
+body.lite *, body.lite *::before, body.lite *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+body.lite .grain { display: none; }
+body.lite .m-back { background: rgba(3, 4, 6, .82); }
