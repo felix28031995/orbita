@@ -1,5 +1,5 @@
 // Клиентское состояние, API и синхронизация с сервером
-import { bus, isAwaited, title, toast } from './util.js';
+import { bus, sectionOf, isAwaited, title, toast } from './util.js';
 
 export const S = {
   items: [], settings: {}, activity: [], version: '', dataDir: '',
@@ -40,7 +40,7 @@ export const API = {
 export async function load() {
   const st = await API.state();
   Object.assign(S, { items: st.items, settings: st.settings, activity: st.activity, version: st.version, dataDir: st.dataDir, seeding: st.seeding });
-  window.__sound = !!S.settings.sound; window.__vol = (S.settings.soundVol ?? 70) / 100; window.__pack = S.settings.soundPack || 'classic';
+  window.__S = S; window.__sound = !!S.settings.sound; window.__vol = (S.settings.soundVol ?? 70) / 100; window.__pack = S.settings.soundPack || 'classic';
   bus.emit('items');
   return st;
 }
@@ -83,7 +83,7 @@ export function connectEvents() {
 export function filtered(f = S.filter) {
   const q = f.q.trim().toLowerCase();
   let list = S.items.filter(it => {
-    if (f.kind !== 'all' && it.kind !== f.kind) return false;
+    if (f.kind !== 'all' && sectionOf(it) !== f.kind) return false;
     switch (f.status) {
       case 'active': if (it.status === 'done') return false; break;
       case 'all': break;
@@ -113,12 +113,12 @@ export function filtered(f = S.filter) {
 }
 
 export function counts() {
-  const c = { all: 0, movie: 0, series: 0, game: 0, planned: 0, progress: 0, done: 0, dropped: 0, favorite: 0, awaited: 0, active: 0 };
+  const c = { all: 0, movie: 0, series: 0, game: 0, anime: 0, book: 0, cartoon: 0, planned: 0, progress: 0, done: 0, dropped: 0, favorite: 0, awaited: 0, active: 0 };
   for (const it of S.items) {
-    if (S.filter.kind === 'all' || it.kind === S.filter.kind) {
+    if (S.filter.kind === 'all' || sectionOf(it) === S.filter.kind) {
       c[it.status]++; if (it.favorite) c.favorite++; if (isAwaited(it)) c.awaited++; if (it.status !== 'done') c.active++; c.all++;
     }
-    c[it.kind]++;
+    c[sectionOf(it)]++;
   }
   c.total = S.items.length;
   return c;

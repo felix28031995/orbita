@@ -403,7 +403,7 @@ async function ruTitles(refs) {
   const need = refs.filter(r => !ruCache.has(r.source + ':' + r.id));
   for (let i = 0; i < need.length; i += 120) {
     const part = need.slice(i, i + 120);
-    for (const [src, prop] of [['imdb', 'P345'], ['steam', 'P1733']]) {
+    for (const [src, prop] of [['imdb', 'P345'], ['steam', 'P1733'], ['anilist', 'P8729'], ['ol', 'P648']]) {
       const ids = part.filter(r => r.source === src); if (!ids.length) continue;
       const q = `SELECT ?x ?ru ?art WHERE { VALUES ?x { ${ids.map(r => `"${r.id}"`).join(' ')} } ?item wdt:${prop} ?x . OPTIONAL { ?item rdfs:label ?ru . FILTER(LANG(?ru) = "ru") } OPTIONAL { ?a schema:about ?item ; schema:isPartOf <https://ru.wikipedia.org/> ; schema:name ?art } }`;
       const d = await safe(getJSON(`https://query.wikidata.org/sparql?format=json&query=${enc(q)}`, { timeout: 20000, headers: { Accept: 'application/sparql-results+json' } }));
@@ -999,6 +999,17 @@ const THEMES = [
   ['Атмосферность', /atmospheric/],
   ['Исследование мира', /exploration/],
   ['Аниме', /\banime\b/],
+  // Подача и стиль повествования
+  ['Нелинейный сюжет', /non-?linear|unreliable narrator|anachronic|multiple timelines|time skip/],
+  ['Неожиданные повороты', /plot twist|\btwist|mind ?game|mindfuck/],
+  ['Философия', /philosoph|existential|metaphysic|nihilis/],
+  ['Неспешная подача', /slow[- ]paced|iyashikei|meditative|contemplative/],
+  ['Повседневность', /slice of life|everyday life|domestic fiction/],
+  ['Динамичная подача', /fast[- ]paced|action-packed|bullet hell/],
+  ['Психологизм', /psycholog|character study|mental illness|trauma/],
+  ['Ансамбль героев', /ensemble cast|multiple protagonists/],
+  ['Антигерой', /anti-?hero|villain protagonist|morally grey|morally gray/],
+  ['Трагедия', /tragedy|tragic/],
 ];
 const SKIP = /^(film|television series|drama( film)?|action film|comedy film|horror film|thriller film|fiction|video game|singleplayer|multiplayer)$/;
 
@@ -1092,6 +1103,9 @@ const G = require('./genres');
 const { safe } = require('./net');
 const T = require('./themes');
 const TS = require('./textsim');
+const M = require('./media2');
+const ALL_SECTIONS = ['movie', 'series', 'cartoon', 'anime', 'game', 'book'];
+const secOf = c => (c.kind === 'movie' || c.kind === 'series') && (c.genres || c.meta?.genres || []).includes('Анимация') && !(c.genres || c.meta?.genres || []).includes('Аниме') ? 'cartoon' : c.kind;
 
 const TAG_GENRE = { 19: 'Экшен', 21: 'Приключения', 122: 'RPG', 1667: 'Ужасы', 3978: 'Ужасы', 1695: 'Открытый мир', 9: 'Стратегия', 599: 'Симулятор', 1664: 'Головоломка', 1774: 'Шутер', 1663: 'Шутер', 492: 'Инди', 699: 'Гонки', 701: 'Спорт', 1625: 'Платформер', 1687: 'Стелс', 1684: 'Фэнтези', 3942: 'Фантастика', 29482: 'Souls-like', 5716: 'Детектив', 1742: 'Драма', 6378: 'Криминал', 1719: 'Комедия', 4085: 'Аниме', 4231: 'Экшен', 1697: 'Экшен', 3834: 'Приключения' };
 
@@ -1109,7 +1123,7 @@ function weightOf(it) {
 }
 
 function buildProfile(items, themesOf = new Map()) {
-  const genre = {}, people = {}, kind = { movie: 0, series: 0, game: 0 };
+  const genre = {}, people = {}, kind = { movie: 0, series: 0, game: 0, anime: 0, book: 0 };
   const evidence = {}; // жанр → лучший пример
   const theme = {}, themeEv = {}, themeQ = {};
   for (const it of items) {
@@ -1128,9 +1142,10 @@ function buildProfile(items, themesOf = new Map()) {
       const strength = w + (r || 0) / 10;
       if (w > 0 && (!evidence[g] || evidence[g].strength < strength)) evidence[g] = { strength, title: m.titleRu || m.titleOrig, rating: r, status: it.status, fav: it.favorite };
     }
-    const ppl = [...(m.directors || []).slice(0, 2), ...(m.developers || []).slice(0, 2), ...(m.cast || []).slice(0, 3)];
-    for (const p of ppl) { if (!people[p]) people[p] = { w: 0, from: [] }; people[p].w += w; people[p].from.push(m.titleRu || m.titleOrig); }
-    kind[it.kind] += Math.max(0, w) + 0.2;
+    // Люди: авторы книг, режиссёры и сценаристы, студии аниме, разработчики игр, главные актёры (актёры — слабее)
+    const ppl = [...new Set([...(m.authors || []), ...(m.directors || []).slice(0, 3), ...(m.writers || []).slice(0, 2), ...(m.studios || []).slice(0, 2), ...(m.developers || []).slice(0, 2)])].map(p => [p, 1]).concat((m.cast || []).slice(0, 3).map(p => [p, 0.45]));
+    for (const [p, k] of ppl) { if (!people[p]) people[p] = { w: 0, from: [], role: m.authors?.includes(p) ? 'author' : m.studios?.includes(p) ? 'studio' : it.kind === 'game' ? 'dev' : (m.cast || []).includes(p) ? 'cast' : 'director' }; people[p].w += w * k; people[p].from.push(m.titleRu || m.titleOrig); }
+    kind[it.kind] = (kind[it.kind] || 0) + Math.max(0, w) + 0.2;
   }
   const liked = items.map(it => ({ it, w: weightOf(it) })).filter(x => x.w > 0.3 && (x.it.meta?.genres || []).length)
     .map(({ it, w }) => ({ title: it.meta.titleRu || it.meta.titleOrig, kind: it.kind, genres: new Set(it.meta.genres), themes: new Set(Object.keys(themesOf.get(it.id)?.themes || {})), rating: it.user?.rating?.overall ?? null, fav: !!it.favorite, done: it.status === 'done', w, text: [it.meta?.descRu, it.meta?.descEn, (it.meta?.genres || []).join(' ')].filter(Boolean).join(' ') }));
@@ -1181,7 +1196,8 @@ function scoreCandidate(c, profile, idf = {}) {
   if (negative.length) { s -= 0.4 * negative.length; }
   for (const p of c.people || []) {
     const pp = profile.people[p];
-    if (pp && pp.w > 0.3) { s += 0.9 * pp.w; reasons.push(`${c.kind === 'game' ? 'Разработчик' : 'Создатели'}: ${p} — как в «${pp.from[0]}»`); break; }
+    if (pp && pp.w > 0.3) { s += (pp.role === 'cast' ? 0.5 : 1.1) * Math.min(3, pp.w); reasons.unshift(`${{ author: 'Тот же автор', studio: 'Та же студия', dev: 'Тот же разработчик', cast: 'В ролях', director: 'Тот же автор фильма' }[pp.role] || 'Создатели'}: ${p} — как в «${pp.from[0]}»`); break; }
+    if (pp && pp.w < -0.6) s -= 0.6;
   }
   if (c.quality != null) { s += c.quality; if (c.qualityLabel) reasons.push(c.qualityLabel); }
   const kw = profile.kind[c.kind] || 0;
@@ -1200,9 +1216,9 @@ function scoreCandidate(c, profile, idf = {}) {
     .map(x => ({ title: x.l.title, rating: x.l.rating, fav: x.l.fav, done: x.l.done, shared: x.shared.slice(0, 4) }));
   if (similar.length) s += 0.25 * similar.length;
   // Мостики фильм ↔ игра: тот же сеттинг и сюжет, но другой формат
-  const KW = { movie: 'фильм', series: 'сериал', game: 'игру' };
-  const cross = (profile.liked || []).filter(l => l.kind !== c.kind && (l.kind === 'game') !== (c.kind === 'game')).map(l => ({ l, sh: [...(l.themes || [])].filter(t => cth.has(t) && !['Атмосферность', 'Сильный сюжет', 'Открытый мир', 'Исследование мира', 'История'].includes(t)) })).filter(x => x.sh.length >= 1 && x.l.w > 0.5).sort((a, b) => b.sh.length * b.l.w - a.sh.length * a.l.w)[0];
-  if (cross) { s += 0.35; reasons.push(`Мостик ${c.kind === 'game' ? 'из кино в игры' : 'из игр в кино'}: тот же мир, что и в ${KW[cross.l.kind] === 'игру' ? 'игре' : KW[cross.l.kind] === 'фильм' ? 'фильме' : 'сериале'} «${cross.l.title}» — ${cross.sh.slice(0, 2).map(t => lc(t)).join(', ')}`); }
+  const IN = { movie: 'фильме', series: 'сериале', game: 'игре', anime: 'аниме', book: 'книге' }, TO = { movie: 'кино', series: 'сериалы', game: 'игры', anime: 'аниме', book: 'книги' };
+  const cross = (profile.liked || []).filter(l => l.kind !== c.kind && !(['movie', 'series'].includes(l.kind) && ['movie', 'series'].includes(c.kind))).map(l => ({ l, sh: [...(l.themes || [])].filter(t => cth.has(t) && !['Атмосферность', 'Сильный сюжет', 'Открытый мир', 'Исследование мира', 'История'].includes(t)) })).filter(x => x.sh.length >= 1 && x.l.w > 0.5).sort((a, b) => b.sh.length * b.l.w - a.sh.length * a.l.w)[0];
+  if (cross) { s += 0.25 + 0.15 * Math.min(3, cross.sh.length); reasons.push(`Мостик в ${TO[c.kind]}: тот же дух, что в ${IN[cross.l.kind]} «${cross.l.title}» — ${cross.sh.slice(0, 3).map(t => lc(t)).join(', ')}`); }
   // Штраф: очень похоже на то, что вам не понравилось
   let anti = 0, antiT = null;
   for (const dl of profile.disliked || []) {
@@ -1212,7 +1228,10 @@ function scoreCandidate(c, profile, idf = {}) {
   }
   if (anti > 0.35) s -= 2.2 * (anti - 0.25);
   // «Похожие» по данным Steam/TMDB для того, что вам понравилось
-  if (c.likeOf) { s += 0.9; reasons.unshift(`${c.likeSrc} советует тем, кому понравилось «${c.likeOf}»`); }
+  if (c.likeOf) {
+    s += c.likeSrc === 'Тот же автор' ? 1.1 : 0.9 + Math.min(0.6, (c.votes || 0) / 60);
+    reasons.unshift(c.likeSrc === 'Тот же автор' ? `Другая книга автора «${c.likeOf}»` : c.likeSrc === 'Сообщество AniList' ? `Зрители, которым понравилось «${c.likeOf}», советуют это${c.votes ? ` (${c.votes} голосов)` : ''}` : `${c.likeSrc} советует тем, кому понравилось «${c.likeOf}»`);
+  }
   return { score: s, reasons: reasons.slice(0, 4), similar, matchedThemes: tm.map(m => m[0]) };
 }
 const lc = t => /^ИИ/.test(t) ? t : t.toLowerCase();
@@ -1230,6 +1249,7 @@ async function libraryThemes(items) {
     const th = {}, q = {};
     const w = wd[it.ids?.imdb ? 'imdb:' + it.ids.imdb : 'steam:' + it.ids?.steam];
     if (w) { Object.assign(th, w.themes); Object.assign(q, w.q); }
+    for (const [t, v] of Object.entries(it.meta?.themes || {})) th[t] = Math.max(th[t] || 0, v);
     if (it.ids?.steam) for (const [t, v] of Object.entries(await T.fromSteamTags(libSteam.get(String(it.ids.steam))))) th[t] = Math.max(th[t] || 0, v);
     out.set(it.id, { themes: th, q });
   }
@@ -1245,23 +1265,29 @@ async function compute(items, { hidden = [], fresh = false, settings = {}, trail
   for (const g of settings.tasteGenres || []) profile.genre[g] = (profile.genre[g] || 0) + seedW;
   for (const t of settings.tasteThemes || []) profile.theme[t] = (profile.theme[t] || 0) + seedW;
   for (const k of settings.tasteKinds || []) profile.kind[k] = (profile.kind[k] || 0) + seedW;
+  const sections = Array.isArray(settings.sections) && settings.sections.length ? settings.sections : ALL_SECTIONS;
+  if (settings.tasteKinds?.includes('cartoon')) profile.genre['Анимация'] = (profile.genre['Анимация'] || 0) + seedW;
   const owned = new Set();
-  for (const it of items) { if (it.ids?.imdb) owned.add('imdb:' + it.ids.imdb); if (it.ids?.steam) owned.add('steam:' + it.ids.steam); }
+  for (const it of items) { if (it.ids?.imdb) owned.add('imdb:' + it.ids.imdb); if (it.ids?.steam) owned.add('steam:' + it.ids.steam); if (it.ids?.anilist) owned.add('anilist:' + it.ids.anilist); if (it.ids?.ol) owned.add('ol:' + it.ids.ol); }
   for (const h of hidden) owned.add(h);
   let genres = topGenres(profile, 4);
   if (!genres.length) genres = ['Ужасы', 'Фантастика', 'Приключения'];
   // Пул кандидатов кешируется по набору любимых жанров: новая оценка лишь пересчитывает баллы — мгновенно
   const themes = topThemes(profile, 4);
-  const pkey = genres.join('|') + '#' + themes.join('|');
+  // Что любите из аниме и книг: для «советов сообщества» и книг тех же авторов
+  const liked = items.map(it => ({ it, w: weightOf(it) })).filter(x => x.w > 0.6).sort((a, b) => b.w - a.w);
+  const likedAnime = liked.filter(x => x.it.ids?.anilist).map(x => x.it.ids.anilist).slice(0, 8);
+  const likedAuthors = liked.filter(x => x.it.ids?.olAuthors?.length).flatMap(x => x.it.ids.olAuthors.slice(0, 1).map(key => ({ key, from: x.it.meta?.titleRu || x.it.meta?.titleOrig }))).slice(0, 4);
+  const pkey = genres.join('|') + '#' + themes.join('|') + '#' + sections.join(',') + '#' + likedAnime.join(',') + likedAuthors.map(a => a.key).join(',');
   const cached = POOL.get(pkey);
   let cands;
   if (cached && !fresh && Date.now() - cached.at < 6 * 3600e3) cands = cached.cands;
-  else { cands = await gather(genres, themes, profile); if (cands.size) POOL.set(pkey, { at: Date.now(), cands }); if (POOL.size > 8) POOL.delete(POOL.keys().next().value); }
+  else { cands = await gather(genres, themes, profile, { sections, likedAnime, likedAuthors }); if (cands.size) POOL.set(pkey, { at: Date.now(), cands }); if (POOL.size > 8) POOL.delete(POOL.keys().next().value); }
   // Учимся на «Не интересно»: жанры и темы скрытых рекомендаций теряют вес
   for (const h of hidden) { const c = cands.get(h); if (!c) continue; for (const g of c.genres || []) profile.genre[g] = (profile.genre[g] || 0) - 0.3; for (const [t, v] of Object.entries(c.themes || {})) profile.theme[t] = (profile.theme[t] || 0) - 0.3 * v; }
   // «Похожие» от Steam и TMDB для самого любимого (кешируются вместе с пулом)
   await safe(addLikeOf(cands, profile, items, settings, themesOf), null);
-  const res = finish(cands, profile, owned, items);
+  const res = finish(cands, profile, owned, items, sections);
   // Русские названия (оригинал остаётся подзаголовком)
   const ru = await safe(P.ruTitles(res.list.map(c => ({ source: c.source, id: c.id }))), {});
   for (const c of res.list) { const t = ru[c.source + ':' + c.id]; if (t && t !== c.title) { c.titleOrig = c.title; c.title = t; } }
@@ -1304,13 +1330,20 @@ async function addLikeOf(cands, profile, items, settings, themesOf) {
 }
 
 const POOL = new Map();
-async function gather(genres, themes = [], profile = {}) {
+async function gather(genres, themes = [], profile = {}, { sections = ALL_SECTIONS, likedAnime = [], likedAuthors = [] } = {}) {
   const cands = new Map();
   const owned = { has: () => false };
+  const want = k => sections.includes(k);
+  const tasks = [];
+  // Аниме: AniList по жанрам и тегам (сюжет, сеттинг, подача) + советы сообщества для любимых тайтлов
+  if (want('anime')) tasks.push(safe(M.animeCandidates(genres, themes, likedAnime), []).then(list => { for (const c of list) { const k = 'anilist:' + c.id, ex = cands.get(k); if (ex) { if (c.likeOf && !ex.likeOf) { ex.likeOf = c.likeOf; ex.likeSrc = c.likeSrc; } } else cands.set(k, c); } }));
+  // Книги: Open Library по темам и жанрам + другие книги любимых авторов
+  if (want('book')) tasks.push(safe(M.bookCandidates(genres, themes, likedAuthors), []).then(list => { for (const c of list) { const k = 'ol:' + c.id, ex = cands.get(k); if (ex) { if (c.likeOf && !ex.likeOf) { ex.likeOf = c.likeOf; ex.likeSrc = c.likeSrc; } } else cands.set(k, c); } }));
+  // Мультфильмы: анимация из каталогов
+  if (want('cartoon')) for (const type of ['movie', 'series']) for (const cat of ['top', 'imdbRating']) tasks.push(safe(P.cinemetaCatalog(type, 'Animation', cat), []).then(list => list.slice(0, 25).forEach(m => addScreen(m, type))));
 
   // Фильмы и сериалы — каталоги Cinemeta по любимым жанрам
-  const tasks = [];
-  for (const type of ['movie', 'series']) {
+  for (const type of ['movie', 'series'].filter(want)) {
     const seenG = new Set();
     for (const g of genres) {
       const cg = G.CINEMETA[g];
@@ -1337,13 +1370,13 @@ async function gather(genres, themes = [], profile = {}) {
   const themeTags = (await Promise.all(themes.slice(0, 3).map(t => safe(T.steamTagFor(t), null)))).filter(Boolean);
   const tagSet = [...new Set([...themeTags, ...genres.map(g => G.STEAM_TAG[g]).filter(Boolean)])].slice(0, 6);
   // Фильмы и сериалы по любимым темам (постапокалипсис, самураи, нуар…) — через Wikidata
-  tasks.push((async () => {
+  if (want('movie') || want('series')) tasks.push((async () => {
     const lists = await Promise.all(themes.slice(0, 3).map(t => profile.themeQ?.[t]?.size ? safe(T.screenByTheme(profile.themeQ[t]), []) : []));
     const ids = []; for (const l of lists) for (const x of l.slice(0, 18)) if (!cands.has('imdb:' + x.id) && !ids.some(y => y.id === x.id)) ids.push(x);
     await Promise.all(ids.slice(0, 45).map(async x => { const m = await safe(P.cinemeta(x.kind, x.id), null); if (m) addScreen({ ...m, imdb_id: x.id }, x.kind); }));
   })().catch(() => {}));
   const gameIds = [];
-  tasks.push((async () => {
+  if (want('game')) tasks.push((async () => {
     const lists = await Promise.all(tagSet.map(t => P.steamByTag(t, 50)));
     for (const l of lists) for (const g of l.slice(0, 26)) if (!owned.has('steam:' + g.appid) && !gameIds.includes(g.appid)) gameIds.push(g.appid);
     const ids = gameIds.slice(0, 140), info = {};
@@ -1363,17 +1396,17 @@ async function gather(genres, themes = [], profile = {}) {
 
   await Promise.all(tasks);
   // Темы кандидатов: игры — по тегам Steam, фильмы и сериалы — по Wikidata
-  const wd = await safe(T.fromWikidata([...cands.values()].map(c => ({ source: c.source, id: c.id }))), {});
+  const wd = await safe(T.fromWikidata([...cands.values()].filter(c => c.source === 'imdb' || c.source === 'steam').map(c => ({ source: c.source, id: c.id }))), {});
   for (const c of cands.values()) {
-    const th = { ...(wd[c.source + ':' + c.id]?.themes || {}) };
+    const th = { ...(c.themes || {}), ...(wd[c.source + ':' + c.id]?.themes || {}) };
     if (c.tagids) for (const [t, v] of Object.entries(await T.fromSteamTags(c.tagids))) th[t] = Math.max(th[t] || 0, v);
     c.themes = th;
   }
   return cands;
 }
 
-function finish(cands, profile, owned, items) {
-  const all = [...cands.values()], freq = {};
+function finish(cands, profile, owned, items, sections = ALL_SECTIONS) {
+  const all = [...cands.values()].filter(c => sections.includes(secOf(c))), freq = {};
   for (const c of all) for (const t of Object.keys(c.themes || {})) freq[t] = (freq[t] || 0) + 1;
   const idf = {}; for (const [t, n] of Object.entries(freq)) idf[t] = Math.min(1.4, Math.max(0.35, Math.log(1 + all.length / n) / Math.log(1 + 8)));
   // Смысловое сходство описаний (TF-IDF): сюжет кандидата против описаний того, что вам понравилось
@@ -1393,14 +1426,14 @@ function finish(cands, profile, owned, items) {
     .filter(c => c.reasons.length && c.genres.length);
   scored.sort((a, b) => b.score - a.score);
   // Баланс по видам
-  const out = [], per = { movie: 0, series: 0, game: 0 };
-  const CAP = { movie: 14, series: 12, game: 24 };
+  const out = [], per = { movie: 0, series: 0, game: 0, anime: 0, book: 0 };
+  const n = sections.length, CAP = Object.fromEntries(['movie', 'series', 'game', 'anime', 'book'].map(k => [k, Math.max(10, Math.round(60 / n) + 4)]));
   const perTheme = {};
   // Сюрпризы: сильные вещи вне привычных жанров, но с близким сеттингом — чтобы подборка не была однообразной
   const habitual = new Set(topGenres(profile, 3));
   const surprises = scored.filter(c => (c.rating != null) && (c.source === 'steam' ? c.rating >= 88 : c.rating >= 7.6) && !c.genres.some(g => habitual.has(g)) && (c.themesHit?.length || 0) >= 1).slice(0, 4);
   for (const c of surprises) { c.surprise = true; c.reasons.unshift(`Сюрприз: не ваш привычный жанр, но тот же дух — ${c.themesHit.slice(0, 2).map(t => lc(t)).join(', ')}`); }
-  for (const c of scored) { if (per[c.kind] >= CAP[c.kind] && !c.surprise) continue; const t0 = c.themesHit?.[0]; if (t0 && (perTheme[t0] || 0) >= 7) continue; if (t0) perTheme[t0] = (perTheme[t0] || 0) + 1; per[c.kind]++; out.push(c); if (out.length >= 50) break; }
+  for (const c of scored) { if ((per[c.kind] || 0) >= (CAP[c.kind] || 12) && !c.surprise) continue; const t0 = c.themesHit?.[0]; if (t0 && (perTheme[t0] || 0) >= 7) continue; if (t0) perTheme[t0] = (perTheme[t0] || 0) + 1; per[c.kind]++; out.push(c); if (out.length >= 60) break; }
   surprises.filter(c => !out.includes(c)).forEach((c, i) => out.splice(Math.min(out.length, [4, 11, 19, 28][i]), 0, c));
   const max = Math.max(...out.map(c => c.score), 1), min = Math.min(...out.map(c => c.score), 0);
   for (const c of out) c.match = Math.round(62 + 36 * ((c.score - min) / ((max - min) || 1)));
@@ -1442,9 +1475,196 @@ function cos(a, b) { if (!a || !b) return 0; if (a.size > b.size) [a, b] = [b, a
 module.exports = { build, cos, tokens };
 
 };
+__defs["media2"] = function (module, exports, require) {
+'use strict';
+// Аниме (AniList) и книги (Open Library) + русские названия и описания через Wikidata/Википедию.
+// Все источники отдают CORS — работают и в веб-версии без прокси.
+
+const { getJSON, request, safe } = require('./net');
+const G = require('./genres');
+const T = require('./themes');
+
+const enc = encodeURIComponent;
+const WD = 'https://www.wikidata.org/w/api.php';
+const wdHeaders = { 'User-Agent': 'OrbitaMediateka/1.0 (personal media library)' };
+const strip = s => String(s || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/\(Source:[^)]*\)/gi, '').replace(/\[Written by[^\]]*\]/gi, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#039;/g, "'").replace(/\n{2,}/g, '\n').trim();
+
+/* ───────────── Wikidata: русское название и вступление ruwiki по внешнему ID ───────────── */
+async function wdRu(prop, value) {
+  const d = await safe(getJSON(`${WD}?action=query&list=search&srsearch=haswbstatement:${prop}=${enc(value)}&format=json&srlimit=1`, { headers: wdHeaders, timeout: 9000 }));
+  const q = d?.query?.search?.[0]?.title; if (!q) return null;
+  const e = (await safe(getJSON(`${WD}?action=wbgetentities&ids=${q}&props=labels|sitelinks|claims&languages=ru|en|mul&format=json`, { headers: wdHeaders, timeout: 9000 })))?.entities?.[q];
+  if (!e) return null;
+  const art = e.sitelinks?.ruwiki?.title || null;
+  let intro = null;
+  if (art) {
+    const w = await safe(getJSON(`https://ru.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&format=json&titles=${enc(art)}`, { headers: wdHeaders, timeout: 9000 }));
+    const p = w && Object.values(w.query?.pages || {})[0];
+    intro = (p?.extract || '').replace(/\s*\([^()]*\)/, '').replace(/\s+/g, ' ').trim() || null;
+  }
+  const subj = (e.claims?.P921 || []).concat(e.claims?.P136 || []).map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean);
+  return { qid: q, ru: e.labels?.ru?.value || (art ? art.replace(/\s*\(.*\)$/, '') : null), intro, art, subj };
+}
+
+/* ───────────── AniList (GraphQL) ───────────── */
+async function anilist(query, variables = {}) {
+  const r = await request('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query, variables }), cache: false, timeout: 12000 });
+  if (r?.errors?.length) throw new Error(r.errors[0].message);
+  return r?.data;
+}
+const AL_CARD = 'id idMal title{romaji english native} format episodes seasonYear startDate{year} averageScore popularity genres tags{name rank isMediaSpoiler} studios(isMain:true){nodes{name}} coverImage{extraLarge large} description(asHtml:false)';
+const alTitle = m => m.title?.english || m.title?.romaji || m.title?.native;
+const alKindLabel = f => ({ TV: 'Сериал', TV_SHORT: 'Короткий сериал', MOVIE: 'Фильм', OVA: 'OVA', ONA: 'ONA', SPECIAL: 'Спецвыпуск' }[f] || '');
+function alThemes(m) {
+  const th = {};
+  for (const t of m.tags || []) { if (t.isMediaSpoiler || (t.rank || 0) < 55) continue; for (const ru of T.canon(t.name)) th[ru] = Math.max(th[ru] || 0, Math.min(1, (t.rank || 60) / 90)); }
+  for (const g of m.genres || []) for (const ru of T.canon(g)) th[ru] = Math.max(th[ru] || 0, 0.6);
+  return th;
+}
+function alCand(m) {
+  const sc = m.averageScore;
+  return {
+    source: 'anilist', id: String(m.id), kind: 'anime', title: alTitle(m), year: m.seasonYear || m.startDate?.year || null,
+    genres: G.normalizeList(['Аниме', ...(m.genres || [])]), people: (m.studios?.nodes || []).map(s => s.name).slice(0, 2),
+    poster: m.coverImage?.extraLarge || m.coverImage?.large, desc: strip(m.description).slice(0, 900),
+    rating: sc ? sc / 10 : null, ratingLabel: sc ? `AniList ${sc}%` : null, quality: sc ? (sc - 72) / 14 : 0, qualityLabel: sc >= 84 ? `Высокая оценка зрителей AniList: ${sc}%` : null,
+    themes: alThemes(m), sub: alKindLabel(m.format),
+  };
+}
+async function anilistSearch(q) {
+  const d = await anilist(`query($s:String){Page(perPage:8){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${AL_CARD}}}}`, { s: q });
+  return (d?.Page?.media || []).map(m => ({ source: 'anilist', id: String(m.id), kind: 'anime', title: alTitle(m), year: m.seasonYear || m.startDate?.year || null, sub: [alKindLabel(m.format), m.episodes ? m.episodes + ' эп.' : ''].filter(Boolean).join(' · '), thumb: m.coverImage?.large, poster: m.coverImage?.extraLarge, rank: 5000 - Math.min(4999, (m.popularity || 0) / 100) }));
+}
+async function buildAnime(id) {
+  const d = await anilist(`query($id:Int){Media(id:$id,type:ANIME){${AL_CARD} bannerImage duration status trailer{id site} siteUrl externalLinks{site url} staff(perPage:6,sort:RELEVANCE){edges{role node{name{full}}}} recommendations(perPage:10,sort:RATING_DESC){nodes{rating mediaRecommendation{id}}}}}`, { id: +id });
+  const m = d?.Media; if (!m) throw new Error('Аниме не найдено');
+  const ru = await safe(wdRu('P8729', String(m.id)), null);
+  const today = new Date().toISOString().slice(0, 10);
+  const studios = (m.studios?.nodes || []).map(s => s.name);
+  const staff = (m.staff?.edges || []).filter(e => /director|original creator|story|series composition/i.test(e.role)).map(e => e.node?.name?.full).filter(Boolean);
+  return {
+    kind: 'anime',
+    ids: { anilist: String(m.id), mal: m.idMal ? String(m.idMal) : null, wikidata: ru?.qid || null },
+    meta: {
+      titleRu: ru?.ru && /[а-яё]/i.test(ru.ru) ? ru.ru : null, titleOrig: alTitle(m), year: m.seasonYear || m.startDate?.year || null,
+      genres: G.normalizeList(['Аниме', ...(m.genres || [])]), descRu: ru?.intro || null, descEn: strip(m.description) || null,
+      episodes: m.episodes || null, runtime: m.duration || null, format: alKindLabel(m.format), seriesStatus: { FINISHED: 'Завершён', RELEASING: 'Выходит', NOT_YET_RELEASED: 'Анонсирован', HIATUS: 'Перерыв' }[m.status] || null,
+      studios, directors: [...new Set([...staff.slice(0, 3)])], developers: studios,
+      tags: (m.tags || []).filter(t => !t.isMediaSpoiler && t.rank >= 55).map(t => t.name).slice(0, 14),
+      themes: alThemes(m), community: (m.recommendations?.nodes || []).filter(n => n.mediaRecommendation && n.rating > 0).map(n => String(n.mediaRecommendation.id)),
+      ratings: { anilist: m.averageScore ? m.averageScore / 10 : null },
+      trailers: m.trailer?.site === 'youtube' ? [{ type: 'youtube', id: m.trailer.id, title: 'Трейлер' }] : [],
+      upcoming: m.status === 'NOT_YET_RELEASED',
+      links: { anilist: m.siteUrl, mal: m.idMal ? `https://myanimelist.net/anime/${m.idMal}` : null, shikimori: m.idMal ? `https://shikimori.one/animes/${m.idMal}` : null, wiki: ru?.art ? `https://ru.wikipedia.org/wiki/${enc(ru.art)}` : null },
+    },
+    images: { posterCandidates: [m.coverImage?.extraLarge, m.coverImage?.large].filter(Boolean), backdropCandidates: [m.bannerImage].filter(Boolean), screenshots: [] },
+  };
+  void today;
+}
+// Кандидаты для подбора: по жанрам/тегам + «похожее» от сообщества AniList для любимых тайтлов
+const AL_GENRES = { 'Боевик': 'Action', 'Экшен': 'Action', 'Приключения': 'Adventure', 'Комедия': 'Comedy', 'Драма': 'Drama', 'Фэнтези': 'Fantasy', 'Ужасы': 'Horror', 'Детектив': 'Mystery', 'Мелодрама': 'Romance', 'Фантастика': 'Sci-Fi', 'Триллер': 'Thriller', 'Мистика': 'Supernatural', 'Спорт': 'Sports', 'Криминал': 'Thriller', 'Психологический': 'Psychological' };
+const AL_TAGS = { 'Постапокалипсис': 'Post-Apocalyptic', 'Киберпанк': 'Cyberpunk', 'Антиутопия': 'Dystopian', 'Космос': 'Space', 'Пришельцы': 'Aliens', 'ИИ и роботы': 'Robots', 'Путешествия во времени': 'Time Manipulation', 'Самураи и ниндзя': 'Samurai', 'Средневековье': 'Medieval', 'Тёмное фэнтези': 'Dark Fantasy', 'Драконы': 'Dragons', 'Магия': 'Magic', 'Вампиры': 'Vampire', 'Монстры': 'Monster Boy', 'Психологический хоррор': 'Psychological', 'Психологический триллер': 'Psychological', 'Выживание': 'Survival', 'Детектив и расследование': 'Detective', 'Мафия и гангстеры': 'Yakuza', 'Месть': 'Revenge', 'Война': 'War', 'Стимпанк': 'Steampunk', 'Боевые искусства': 'Martial Arts', 'Супергерои': 'Super Power', 'Взросление': 'Coming of Age', 'Чёрный юмор и сатира': 'Satire', 'Нелинейный сюжет': 'Nonlinear', 'Философия': 'Philosophy', 'Неспешная подача': 'Iyashikei', 'Повседневность': 'Slice of Life', 'Неожиданные повороты': 'Twist', 'Расчленёнка и жестокость': 'Gore', 'Зомби': 'Zombie' };
+async function animeCandidates(genres = [], themes = [], likedIds = []) {
+  const out = [];
+  const g = [...new Set(genres.map(x => AL_GENRES[x]).filter(Boolean))].slice(0, 3);
+  const t = [...new Set(themes.map(x => AL_TAGS[x]).filter(Boolean))].slice(0, 3);
+  const q = `query($g:[String],$t:[String],$p:Int){Page(page:$p,perPage:40){media(type:ANIME,genre_in:$g,tag_in:$t,sort:[SCORE_DESC],averageScore_greater:70,isAdult:false){${AL_CARD}}}}`;
+  const jobs = [];
+  if (t.length) jobs.push(anilist(q, { t, p: 1 }));
+  if (g.length) jobs.push(anilist(q, { g, p: 1 }));
+  if (!g.length && !t.length) jobs.push(anilist(`query{Page(perPage:40){media(type:ANIME,sort:[POPULARITY_DESC],isAdult:false){${AL_CARD}}}}`));
+  // Сообщество: «если понравилось X — смотри Y» (голоса зрителей AniList)
+  if (likedIds.length) jobs.push(anilist(`query($ids:[Int]){Page(perPage:10){media(id_in:$ids){id title{english romaji} recommendations(perPage:10,sort:RATING_DESC){nodes{rating mediaRecommendation{${AL_CARD}}}}}}}`, { ids: likedIds.slice(0, 8).map(Number) }).then(d => {
+    for (const src of d?.Page?.media || []) for (const n of src.recommendations?.nodes || []) { const m = n.mediaRecommendation; if (!m || n.rating < 2) continue; const c = alCand(m); c.likeOf = alTitle(src); c.likeSrc = 'Сообщество AniList'; c.votes = n.rating; out.push(c); }
+  }));
+  const res = await Promise.all(jobs.map(j => safe(j, null)));
+  for (const d of res) for (const m of d?.Page?.media || []) out.push(alCand(m));
+  return out;
+}
+async function popularAnime(page = 0) {
+  const d = await anilist(`query($p:Int){Page(page:$p,perPage:40){media(type:ANIME,sort:[POPULARITY_DESC],isAdult:false){${AL_CARD}}}}`, { p: page + 1 });
+  return (d?.Page?.media || []).map(m => ({ source: 'anilist', id: String(m.id), kind: 'anime', title: alTitle(m), year: m.seasonYear || null, poster: m.coverImage?.extraLarge || m.coverImage?.large, rating: m.averageScore ? `AniList ${m.averageScore}%` : null }));
+}
+
+/* ───────────── Open Library ───────────── */
+const OL = 'https://openlibrary.org';
+const cover = (id, s = 'L') => id ? `https://covers.openlibrary.org/b/id/${id}-${s}.jpg` : null;
+const SUBJ_GENRE = [[/science fiction|sci-fi/i, 'Фантастика'], [/fantasy/i, 'Фэнтези'], [/horror/i, 'Ужасы'], [/thriller|suspense/i, 'Триллер'], [/mystery|detective/i, 'Детектив'], [/romance|love stor/i, 'Мелодрама'], [/humor|comic|satire/i, 'Комедия'], [/historical fiction|history/i, 'История'], [/crime/i, 'Криминал'], [/adventure/i, 'Приключения'], [/war/i, 'Военный'], [/drama|psycholog/i, 'Драма'], [/biograph/i, 'Биография'], [/classic/i, 'Классика'], [/dystop/i, 'Фантастика']];
+const GENRE_SUBJ = { 'Фантастика': 'science_fiction', 'Фэнтези': 'fantasy', 'Ужасы': 'horror', 'Триллер': 'thrillers', 'Детектив': 'mystery_and_detective_stories', 'Мелодрама': 'romance', 'Комедия': 'humor', 'История': 'historical_fiction', 'Криминал': 'crime', 'Приключения': 'adventure', 'Военный': 'war', 'Драма': 'psychological_fiction', 'Мистика': 'occult', 'Боевик': 'action_and_adventure', 'Аниме': 'manga' };
+const THEME_SUBJ = { 'Постапокалипсис': 'post-apocalyptic_fiction', 'Киберпанк': 'cyberpunk', 'Антиутопия': 'dystopias', 'Космос': 'space_opera', 'Пришельцы': 'extraterrestrial_beings', 'ИИ и роботы': 'robots', 'Путешествия во времени': 'time_travel', 'Средневековье': 'middle_ages', 'Драконы': 'dragons', 'Магия': 'magic', 'Вампиры': 'vampires', 'Зомби': 'zombies', 'Космический ужас': 'cthulhu_(fictitious_character)', 'Детектив и расследование': 'detective_and_mystery_stories', 'Шпионы': 'spy_stories', 'Месть': 'revenge', 'Война': 'war_stories', 'Самураи и ниндзя': 'samurai', 'Стимпанк': 'steampunk', 'Нуар': 'noir_fiction', 'Взросление': 'bildungsromans', 'Философия': 'philosophy', 'Выживание': 'survival', 'Тёмное фэнтези': 'dark_fantasy', 'Альтернативная история': 'alternative_histories_(fiction)', 'Сверхъестественное': 'supernatural' };
+function bookGenres(subjects = []) { const out = []; for (const s of subjects.slice(0, 40)) for (const [re, g] of SUBJ_GENRE) if (re.test(s) && !out.includes(g)) out.push(g); return out; }
+function bookThemes(subjects = []) { const th = {}; subjects.slice(0, 50).forEach((s, i) => { for (const ru of T.canon(s)) th[ru] = Math.max(th[ru] || 0, i < 12 ? 0.9 : 0.6); }); return th; }
+const olId = k => String(k || '').replace('/works/', '');
+async function olSearch(q) {
+  const d = await getJSON(`${OL}/search.json?q=${enc(q)}&limit=10&fields=key,title,author_name,first_publish_year,cover_i,edition_count,ratings_average&lang=ru`, { timeout: 12000 });
+  return (d?.docs || []).filter(x => x.key).map(x => ({ source: 'ol', id: olId(x.key), kind: 'book', title: x.title, year: x.first_publish_year || null, sub: (x.author_name || []).slice(0, 2).join(', '), thumb: cover(x.cover_i, 'M'), poster: cover(x.cover_i, 'L'), rank: 5000 - Math.min(4999, (x.edition_count || 0) * 20) }));
+}
+async function buildBook(id) {
+  const w = await getJSON(`${OL}/works/${id}.json`, { timeout: 12000 });
+  if (!w?.title) throw new Error('Книга не найдена');
+  const aKeys = (w.authors || []).map(a => a.author?.key).filter(Boolean).slice(0, 3);
+  const [authors, ratings, ru, ed] = await Promise.all([
+    Promise.all(aKeys.map(k => safe(getJSON(`${OL}${k}.json`, { timeout: 9000 }), null))),
+    safe(getJSON(`${OL}/works/${id}/ratings.json`, { timeout: 9000 }), null),
+    safe(wdRu('P648', id), null),
+    safe(getJSON(`${OL}/works/${id}/editions.json?limit=40`, { timeout: 9000 }), null),
+  ]);
+  const subjects = [...(w.subjects || []), ...(w.subject_places || []).map(s => s + ' (place)'), ...(w.subject_times || [])];
+  const desc = typeof w.description === 'string' ? w.description : w.description?.value;
+  const names = authors.filter(Boolean).map(a => a.name);
+  // Русское издание: название и обложка, если есть
+  const ruEd = (ed?.entries || []).find(e => (e.languages || []).some(l => /rus/.test(l.key)));
+  const pages = (ed?.entries || []).map(e => e.number_of_pages).filter(Boolean).sort((a, b) => a - b);
+  const year = (() => { const m = /(\d{4})/.exec(w.first_publish_date || ''); return m ? +m[1] : null; })();
+  const covers = [...(ruEd?.covers || []), ...(w.covers || [])].filter(c => c > 0);
+  const titleRu = ru?.ru && /[а-яё]/i.test(ru.ru) ? ru.ru : (ruEd?.title && /[а-яё]/i.test(ruEd.title) ? ruEd.title : (/[а-яё]/i.test(w.title) ? w.title : null));
+  return {
+    kind: 'book',
+    ids: { ol: id, wikidata: ru?.qid || null, olAuthors: aKeys.map(k => k.replace('/authors/', '')) },
+    meta: {
+      titleRu, titleOrig: w.title, year, genres: bookGenres(subjects), descRu: ru?.intro || null, descEn: desc ? strip(desc).slice(0, 1500) : null,
+      authors: names, directors: names, writers: names, pages: pages.length ? pages[pages.length >> 1] : null,
+      subjects: (w.subjects || []).slice(0, 20), themes: bookThemes(subjects),
+      ratings: { ol: ratings?.summary?.average ? Math.round(ratings.summary.average * 20) / 10 : null, olCount: ratings?.summary?.count || null },
+      trailers: [],
+      links: { ol: `${OL}/works/${id}`, wiki: ru?.art ? `https://ru.wikipedia.org/wiki/${enc(ru.art)}` : null, litres: `https://www.litres.ru/search/?q=${enc(titleRu || w.title)}`, livelib: `https://www.livelib.ru/find/${enc(titleRu || w.title)}` },
+    },
+    images: { posterCandidates: covers.slice(0, 4).map(c => cover(c, 'L')), backdropCandidates: [], screenshots: [] },
+  };
+}
+function olDoc(x, extra = {}) {
+  const subj = x.subject || x.subjects || [];
+  const r = x.ratings_average;
+  return {
+    source: 'ol', id: olId(x.key), kind: 'book', title: x.title, year: x.first_publish_year || null,
+    genres: bookGenres(subj).length ? bookGenres(subj) : ['Литература'], people: x.author_name || (x.authors || []).map(a => a.name), authorKeys: (x.author_key || (x.authors || []).map(a => a.key?.replace('/authors/', ''))).filter(Boolean),
+    poster: cover(x.cover_i || x.cover_id, 'L'), desc: subj.slice(0, 25).join('. '),
+    rating: r ? Math.round(r * 20) / 10 : null, ratingLabel: r ? `Open Library ${(Math.round(r * 10) / 10).toString().replace('.', ',')}/5` : null,
+    quality: r ? (r - 3.7) * 1.2 + Math.min(0.6, Math.log10(1 + (x.ratings_count || x.edition_count || 0)) * 0.2) : Math.min(0.6, Math.log10(1 + (x.edition_count || 0)) * 0.25) - 0.2,
+    qualityLabel: r >= 4.2 && (x.ratings_count || 0) > 20 ? `Читатели Open Library: ${(Math.round(r * 10) / 10).toString().replace('.', ',')}/5` : null,
+    themes: bookThemes(subj), ...extra,
+  };
+}
+const BOOK_FIELDS = 'key,title,author_name,author_key,first_publish_year,cover_i,subject,ratings_average,ratings_count,edition_count,language';
+async function bookCandidates(genres = [], themes = [], likedAuthors = []) {
+  const subs = [...new Set([...themes.map(t => THEME_SUBJ[t]), ...genres.map(g => GENRE_SUBJ[g])].filter(Boolean))].slice(0, 5);
+  if (!subs.length) subs.push('fiction');
+  const jobs = subs.map(s => safe(getJSON(`${OL}/search.json?subject=${enc(s)}&sort=rating&limit=40&fields=${BOOK_FIELDS}`, { timeout: 15000 }), null).then(d => (d?.docs || []).filter(x => x.cover_i).map(x => olDoc(x))));
+  // Другие книги любимых авторов
+  for (const a of likedAuthors.slice(0, 4)) jobs.push(safe(getJSON(`${OL}/search.json?author=${enc(a.key)}&sort=rating&limit=12&fields=${BOOK_FIELDS}`, { timeout: 12000 }), null).then(d => (d?.docs || []).filter(x => x.cover_i).map(x => olDoc(x, { likeOf: a.from, likeSrc: 'Тот же автор' }))));
+  return (await Promise.all(jobs)).flat();
+}
+async function popularBooks(page = 0) {
+  const d = await safe(getJSON(`${OL}/trending/yearly.json?limit=60&page=${page + 1}`, { timeout: 15000 }), null);
+  return (d?.works || []).filter(x => x.cover_i && x.key).map(x => ({ source: 'ol', id: olId(x.key), kind: 'book', title: x.title, year: x.first_publish_year || null, poster: cover(x.cover_i, 'L'), rating: null }));
+}
+
+module.exports = { anilistSearch, buildAnime, animeCandidates, popularAnime, olSearch, buildBook, bookCandidates, popularBooks, wdRu };
+
+};
 __defs["server"] = function (module, exports, require) {
 'use strict';
-const store = require('./store'), images = require('./images'), P = require('./providers'), recs = require('./recs');
+const store = require('./store'), images = require('./images'), P = require('./providers'), recs = require('./recs'), M = require('./media2');
 const { safe } = require('./net');
 const VERSION = "1.0.0-web";
 const DATA_DIR = 'браузер (IndexedDB)';
@@ -1463,11 +1683,13 @@ const findItem = id => db().items.find(i => i.id === id);
 const pendingJobs = new Map(); // tempId -> info
 
 function findDuplicate(ids) {
-  return db().items.find(i => (ids.imdb && i.ids?.imdb === ids.imdb) || (ids.steam && i.ids?.steam === ids.steam));
+  return db().items.find(i => (ids.imdb && i.ids?.imdb === ids.imdb) || (ids.steam && i.ids?.steam === ids.steam) || (ids.anilist && String(i.ids?.anilist) === String(ids.anilist)) || (ids.ol && i.ids?.ol === ids.ol));
 }
 
 async function fetchMeta({ source, id, kind, hint = {} }) {
   const s = db().settings;
+  if (source === 'anilist') return M.buildAnime(id);
+  if (source === 'ol') return M.buildBook(id);
   if (source === 'steam') return P.buildGame({ steam: id, imdb: hint.imdb, wikidata: hint.wikidata, name: hint.title }, s, hint);
   if (source === 'imdb') {
     if (kind === 'game') return P.buildGame({ steam: null, imdb: id, wikidata: hint.wikidata, name: hint.title }, s, hint);
@@ -1536,7 +1758,7 @@ async function addItem(c) {
 }
 
 async function refreshItem(item) {
-  const src = item.ids.steam ? { source: 'steam', id: item.ids.steam } : { source: 'imdb', id: item.ids.imdb };
+  const src = item.ids.anilist ? { source: 'anilist', id: item.ids.anilist } : item.ids.ol ? { source: 'ol', id: item.ids.ol } : item.ids.steam ? { source: 'steam', id: item.ids.steam } : { source: 'imdb', id: item.ids.imdb };
   const built = await fetchMeta({ ...src, kind: item.kind, hint: { imdb: item.ids.imdb, wikidata: item.ids.wikidata } });
   item.meta = mergeMeta(item.meta, built.meta);
   if (built.meta.titleOrig) item.meta.titleOrig = built.meta.titleOrig;
@@ -1652,7 +1874,18 @@ on('GET', /^\/api\/events$/, async (req, res) => {
   req.on('close', () => { clearInterval(ping); clients.delete(res); });
   return null;
 });
-on('POST', /^\/api\/search$/, async (req) => { const b = await readBody(req); return { results: await P.search(b.q, b.kind || 'auto') }; });
+on('POST', /^\/api\/search$/, async (req) => {
+  const b = await readBody(req); const k = b.kind || 'auto';
+  const sec = Array.isArray(db().settings.sections) && db().settings.sections.length ? db().settings.sections : ['movie', 'series', 'cartoon', 'anime', 'game', 'book'];
+  if (k === 'anime') return { results: await safe(M.anilistSearch(b.q), []) };
+  if (k === 'book') return { results: await safe(M.olSearch(b.q), []) };
+  if (k === 'cartoon') return { results: (await P.search(b.q, 'auto')).filter(c => c.kind === 'movie' || c.kind === 'series') };
+  const [main, an, bk] = await Promise.all([P.search(b.q, k), k === 'auto' && sec.includes('anime') ? safe(M.anilistSearch(b.q), []) : [], k === 'auto' && sec.includes('book') ? safe(M.olSearch(b.q), []) : []]);
+  const nq = P.normName(b.q), hit = c => P.normName(c.title) === nq || P.normName(c.title).startsWith(nq);
+  // Точные совпадения аниме и книг — наверх, остальное — после фильмов и игр
+  const out = [...an.filter(hit).slice(0, 2), ...bk.filter(hit).slice(0, 2)];
+  return { results: [...out, ...main, ...an.filter(c => !out.includes(c)).slice(0, 3), ...bk.filter(c => !out.includes(c)).slice(0, 3)].slice(0, 22) };
+});
 on('POST', /^\/api\/items$/, async (req) => {
   const b = await readBody(req);
   const r = await addItem({ source: b.source, id: b.id, kind: b.kind, status: b.status, favorite: b.favorite, hint: b.hint || {} });
@@ -1662,7 +1895,7 @@ on('POST', /^\/api\/items\/manual$/, async (req) => {
   const b = await readBody(req, 30 * 1024 * 1024);
   const poster = b.poster ? images.saveDataUrl(b.poster) : null;
   const now = new Date().toISOString();
-  const kind = ['movie', 'series', 'game'].includes(b.kind) ? b.kind : 'movie';
+  const kind = ['movie', 'series', 'game', 'anime', 'book'].includes(b.kind) ? b.kind : 'movie';
   const item = {
     id: store.newId(kind), kind, status: b.status || 'planned', favorite: false, addedAt: now, updatedAt: now, metaUpdatedAt: now, manual: true,
     ids: {}, meta: { titleRu: b.titleRu || null, titleOrig: b.title || b.titleRu, year: +b.year || null, released: b.year ? `${b.year}-01-01` : null, genres: [], descRu: b.desc || null, ratings: {}, trailers: [], links: {}, platforms: [], episodeList: [] },
@@ -1701,7 +1934,7 @@ on('POST', /^\/api\/refresh-all$/, async () => { autoRefresh(true); return { ok:
 on('GET', /^\/api\/recs$/, async (req) => {
   const url = new URL(req.url, 'http://x');
   const d = db();
-  const sig = 'th3|' + JSON.stringify([d.settings.tasteGenres, d.settings.tasteThemes, d.settings.tasteKinds]) + '|' + (d.settings.trailerSeen || []).join(',') + '|' + d.items.map(i => i.id + i.status + (i.user?.rating?.overall ?? '') + (i.favorite ? 1 : 0)).join('|') + JSON.stringify(d.settings.recsHidden || []);
+  const sig = 'th4|' + JSON.stringify([d.settings.tasteGenres, d.settings.tasteThemes, d.settings.tasteKinds, d.settings.sections]) + '|' + (d.settings.trailerSeen || []).join(',') + '|' + d.items.map(i => i.id + i.status + (i.user?.rating?.overall ?? '') + (i.favorite ? 1 : 0)).join('|') + JSON.stringify(d.settings.recsHidden || []);
   if (!url.searchParams.get('refresh') && d.recsCache && d.recsCache.sig === sig && Date.now() - new Date(d.recsCache.at).getTime() < 12 * 3600e3) return d.recsCache;
   const r = await recs.compute(d.items, { hidden: d.settings.recsHidden || [], fresh: !!url.searchParams.get('refresh'), settings: d.settings, trailers: d.settings.trailerSeen || [] });
   d.recsCache = { ...r, sig }; store.save();
@@ -1713,14 +1946,17 @@ const popCache = new Map(), famousCache = new Map();
 setTimeout(async () => { for (const k of ['movie', 'series', 'game']) { const l = await P.famousList(k).catch(() => []); if (l.length) famousCache.set(k, { at: Date.now(), list: l }); } }, 8000).unref?.();
 on('GET', /^\/api\/popular$/, async (req) => {
   const url = new URL(req.url, 'http://x');
-  const kind = ['movie', 'series', 'game'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'movie';
+  const kind = ['movie', 'series', 'game', 'anime', 'book', 'cartoon'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'movie';
   const sort = ['best', 'famous'].includes(url.searchParams.get('sort')) ? url.searchParams.get('sort') : 'top';
   const page = Math.max(0, Math.min(20, +url.searchParams.get('page') || 0));
   const key = kind + sort + page;
   let list = popCache.get(key);
   if (!list || Date.now() - list.at > 6 * 3600e3) {
     let items = [];
-    if (sort === 'famous') {
+    if (kind === 'anime') items = await safe(M.popularAnime(page), []);
+    else if (kind === 'book') items = await safe(M.popularBooks(page), []);
+    else if (kind === 'cartoon') { const metas = (await Promise.all(['movie', 'series'].map(t => P.cinemetaCatalog(t, 'Animation', sort === 'best' ? 'imdbRating' : 'top')))).flat(); items = metas.filter(m => /^tt/.test(m.imdb_id || m.id)).map(m => { const id = m.imdb_id || m.id; return { source: 'imdb', id, kind: m.type === 'series' ? 'series' : 'movie', title: m.name, year: +(String(m.releaseInfo || m.year || '').slice(0, 4)) || null, poster: `https://images.metahub.space/poster/medium/${id}/img`, rating: m.imdbRating ? `IMDb ${m.imdbRating}` : null }; }).slice(page * 40, page * 40 + 40); const ru = await safe(P.ruTitles(items.map(c => ({ source: c.source, id: c.id }))), {}); for (const c of items) { const t = ru['imdb:' + c.id]; if (t) c.title = t; } }
+    else if (sort === 'famous') {
       const all = famousCache.get(kind) && Date.now() - famousCache.get(kind).at < 24 * 3600e3 ? famousCache.get(kind).list : await P.famousList(kind).catch(() => []);
       if (all.length) famousCache.set(kind, { at: Date.now(), list: all });
       const slice = all.slice(page * 40, page * 40 + 40);
@@ -1740,7 +1976,7 @@ on('GET', /^\/api\/popular$/, async (req) => {
     list = { at: Date.now(), items }; if (items.length) popCache.set(key, list);
   }
   const d = db(); const owned = new Set();
-  for (const it of d.items) { if (it.ids?.imdb) owned.add('imdb:' + it.ids.imdb); if (it.ids?.steam) owned.add('steam:' + it.ids.steam); }
+  for (const it of d.items) { if (it.ids?.imdb) owned.add('imdb:' + it.ids.imdb); if (it.ids?.steam) owned.add('steam:' + it.ids.steam); if (it.ids?.anilist) owned.add('anilist:' + it.ids.anilist); if (it.ids?.ol) owned.add('ol:' + it.ids.ol); }
   return { items: list.items.filter(c => !owned.has(c.source + ':' + c.id)), more: list.items.length >= 20 && page < 14 };
 });
 on('POST', /^\/api\/trailer-seen$/, async (req) => { const b = await readBody(req); const s = db().settings; if (b?.id && db().items.some(i => i.id === b.id)) { s.trailerSeen = [...new Set([...(s.trailerSeen || []), b.id])].slice(-200); store.save(); } return { ok: true }; });

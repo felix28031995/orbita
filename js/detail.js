@@ -84,10 +84,23 @@ function render(first) {
     if (m.publishers?.length && m.publishers.join() !== m.developers?.join()) facts.push(['Издатель', m.publishers.join(', ')]);
     if (m.priceLabel) facts.push(['Цена в Steam', m.priceLabel]);
   }
-  if (m.directors?.length) facts.push([it.kind === 'series' ? 'Создатели' : 'Режиссёр', m.directors.join(', ')]);
+  if (it.kind === 'anime') {
+    if (m.format) facts.push(['Формат', m.format]);
+    if (m.episodes) facts.push(['Эпизоды', `${m.episodes}${m.runtime ? ' × ' + runtimeLabel(m.runtime) : ''}`]);
+    if (m.seriesStatus) facts.push(['Статус', m.seriesStatus]);
+    if (m.studios?.length) facts.push(['Студия', m.studios.join(', ')]);
+  }
+  if (it.kind === 'book') {
+    if (m.authors?.length) facts.push(['Автор', m.authors.join(', ')]);
+    if (m.year) facts.push(['Впервые издана', String(m.year)]);
+    if (m.pages) facts.push(['Объём', `~${m.pages} стр.`]);
+    if (m.ratings?.ol) facts.push(['Оценка читателей', `${num(m.ratings.ol)}/10${m.ratings.olCount ? ` · ${m.ratings.olCount} ${plural(m.ratings.olCount, 'оценка', 'оценки', 'оценок')}` : ''}`]);
+  }
+  if (Object.keys(m.themes || {}).length) facts.push(['Сюжет и подача', Object.keys(m.themes).slice(0, 7).join(', ')]);
+  if (m.directors?.length && it.kind !== 'book') facts.push([it.kind === 'series' ? 'Создатели' : it.kind === 'anime' ? 'Режиссёр и автор' : 'Режиссёр', m.directors.join(', ')]);
   if (m.cast?.length) facts.push(['В ролях', m.cast.slice(0, 5).join(', ')]);
   if (m.country) facts.push(['Страна', m.country]);
-  const links = Object.entries({ kp: 'Кинопоиск', imdb: 'IMDb', steam: 'Steam', hltb: 'HowLongToBeat', wiki: 'Википедия', tmdb: 'TMDB', website: 'Сайт' }).filter(([k]) => m.links?.[k]).map(([k, v]) => `<a href="${esc(m.links[k])}" target="_blank" rel="noopener">${esc(v)} ${I.ext}</a>`).join('');
+  const links = Object.entries({ kp: 'Кинопоиск', imdb: 'IMDb', steam: 'Steam', shikimori: 'Shikimori', anilist: 'AniList', mal: 'MyAnimeList', livelib: 'LiveLib', litres: 'ЛитРес', ol: 'Open Library', hltb: 'HowLongToBeat', wiki: 'Википедия', tmdb: 'TMDB', website: 'Сайт' }).filter(([k]) => m.links?.[k]).map(([k, v]) => `<a href="${esc(m.links[k])}" target="_blank" rel="noopener">${esc(v)} ${I.ext}</a>`).join('');
 
   el.innerHTML = `
   <div class="d-bg" ${backdrop ? `style="--bd:url('${backdrop}')"` : ''}></div>
@@ -103,7 +116,7 @@ function render(first) {
         <div class="chips">${(m.genres || []).map(g => `<button class="chip" data-genre="${esc(g)}">${esc(g)}</button>`).join('')}</div>
         <div class="rings">
           ${u.rating?.overall != null ? ratingRing('Моя', u.rating.overall, 10) : ''}
-          ${ratingRing('Кинопоиск', R.kp, 10)}${ratingRing('IMDb', R.imdb, 10)}${ratingRing('TMDB', R.tmdb, 10)}
+          ${ratingRing('Кинопоиск', R.kp, 10)}${ratingRing('IMDb', R.imdb, 10)}${ratingRing('TMDB', R.tmdb, 10)}${ratingRing('AniList', R.anilist, 10)}${ratingRing('Читатели', R.ol, 10)}
           ${ratingRing('Metacritic', R.metacritic, 100, R.metacritic)}${R.steam ? ratingRing('Steam', R.steam.pct, 100, R.steam.pct + '%') : ''}${ratingRing('TVMaze', R.tvmaze, 10)}
         </div>
         <div class="d-actions">
@@ -123,7 +136,7 @@ function render(first) {
     </section>
     <div class="d-body">
       <div class="d-main">
-        ${(m.descRu || m.descEn) ? `<section class="d-sec"><h2>О ${it.kind === 'game' ? 'игре' : it.kind === 'series' ? 'сериале' : 'фильме'}</h2>
+        ${(m.descRu || m.descEn) ? `<section class="d-sec"><h2>${{ game: 'Об игре', series: 'О сериале', anime: 'Об аниме', book: 'О книге' }[it.kind] || 'О фильме'}</h2>
           <p class="desc">${esc(m.descRu || m.descEn)}</p>
           ${!m.descRu && m.descEn ? `<p class="muted small">Русского описания пока нет в открытых источниках. Добавьте ключ TMDB или Кинопоиска в настройках — и оно подтянется само.</p>` : ''}
           ${m.aboutRu ? `<p class="desc sec">${esc(m.aboutRu)}</p>` : ''}

@@ -1,5 +1,5 @@
 // Разделы: Архив завершённых, Рекомендации, Статистика, Настройки
-import { $, esc, debounce, title, origTitle, imgUrl, KIND, KIND_PL, STATUS, num, fmtDate, plural, hoursSpent, bus, toast, thumb, sfx, today, isAwaited, clamp, RARITY, RAR_COLOR, tierOfScore, SOUND_PACKS } from './util.js';
+import { $, esc, debounce, title, origTitle, imgUrl, KIND, KIND_PL, STATUS, num, fmtDate, plural, hoursSpent, bus, toast, thumb, sfx, today, isAwaited, clamp, RARITY, RAR_COLOR, tierOfScore, SOUND_PACKS, SECTIONS, enabledSections, sectionOf } from './util.js';
 const recTier = c => tierOfScore(c.rating == null ? null : c.source === 'steam' ? c.rating / 10 : c.rating);
 import { I, kindIcon } from './icons.js';
 import { S, API, patch, upsert, load } from './state.js';
@@ -173,21 +173,23 @@ function knownDialog() {
 
 // «Тест вкуса» — при первом запуске: что любите (типы, жанры, темы) + быстрые ответы по известным произведениям
 const TASTE_GENRES = ['Фантастика', 'Фэнтези', 'Ужасы', 'Триллер', 'Детектив', 'Драма', 'Комедия', 'Боевик', 'Приключения', 'Криминал', 'Мелодрама', 'Аниме', 'Мистика', 'Военный', 'RPG', 'Шутер', 'Открытый мир', 'Стратегия'];
-const TASTE_THEMES = ['Постапокалипсис', 'Киберпанк', 'Космос', 'Зомби', 'Путешествия во времени', 'Психологический триллер', 'Мрачная атмосфера', 'Средневековье', 'Супергерои', 'Детектив и расследование', 'Чёрный юмор и сатира', 'Самураи и ниндзя'];
+const TASTE_THEMES = ['Постапокалипсис', 'Киберпанк', 'Космос', 'Зомби', 'Путешествия во времени', 'Психологический триллер', 'Мрачная атмосфера', 'Средневековье', 'Супергерои', 'Детектив и расследование', 'Чёрный юмор и сатира', 'Самураи и ниндзя', 'Тёмное фэнтези', 'Магия', 'Антиутопия', 'Месть'];
+const TASTE_STYLE = ['Нелинейный сюжет', 'Неожиданные повороты', 'Философия', 'Психологизм', 'Неспешная подача', 'Динамичная подача', 'Антигерой', 'Трагедия', 'Ансамбль героев', 'Повседневность'];
 export function tasteTest() {
   return new Promise(resolve => {
-    const st = { kinds: new Set(['movie', 'series', 'game']), genres: new Set(), themes: new Set(), deck: [], i: 0, answered: 0, rated: 0 };
+    const st = { kinds: new Set(enabledSections(S.settings)), genres: new Set(S.settings.tasteGenres || []), themes: new Set(S.settings.tasteThemes || []), deck: [], i: 0, answered: 0, rated: 0 };
     const pools = {}; const fetchPool = k => pools[k] ||= API.popular(k, 'famous', 0).then(r => r.items || []).catch(() => []);
-    ['movie', 'series', 'game'].forEach(fetchPool); // грузим заранее, пока человек выбирает жанры
-    const chips = (list, set, name) => list.map(g => `<button type="button" class="tt-chip" data-${name}="${esc(g)}">${esc(g)}</button>`).join('');
+    [...st.kinds].forEach(fetchPool); // грузим заранее, пока человек выбирает жанры
+    const chips = (list, set, name) => list.map(g => `<button type="button" class="tt-chip ${set.has(g) ? 'on' : ''}" data-${name}="${esc(g)}">${esc(g)}</button>`).join('');
     const m = openModal(`<div class="taste-test">
       <section class="tt-step on" data-step="1">
         <span class="eyebrow">${I.spark} Тест вкуса · 1 минута</span>
         <h2>Что вам нравится?</h2>
-        <p class="sub">Отметьте всё, что любите, — Орбита сразу начнёт советовать точнее.</p>
-        <div class="tt-kinds">${[['movie', 'Фильмы'], ['series', 'Сериалы'], ['game', 'Игры']].map(([k, v]) => `<button type="button" class="tt-kind on" data-kind="${k}">${kindIcon(k)}<span>${v}</span></button>`).join('')}</div>
+        <p class="sub">Сначала выберите, что вы любите: книги, игры, сериалы, фильмы, мульты или аниме. Это можно поменять в Настройках.</p>
+        <div class="tt-kinds">${SECTIONS.map(k => `<button type="button" class="tt-kind ${st.kinds.has(k) ? 'on' : ''}" data-kind="${k}">${kindIcon(k)}<span>${KIND_PL[k]}</span></button>`).join('')}</div>
         <h3>Жанры</h3><div class="tt-chips">${chips(TASTE_GENRES, st.genres, 'g')}</div>
         <h3>Миры и атмосфера</h3><div class="tt-chips">${chips(TASTE_THEMES, st.themes, 't')}</div>
+        <h3>Сюжет и подача</h3><div class="tt-chips">${chips(TASTE_STYLE, st.themes, 't')}</div>
         <div class="tt-foot"><button type="button" class="btn ghost" data-skip-test>Пропустить</button><button type="button" class="btn primary" data-next>Дальше</button></div>
       </section>
       <section class="tt-step" data-step="2">
@@ -200,14 +202,14 @@ export function tasteTest() {
     let done = false;
     async function finish(goRecs) {
       if (done) return; done = true;
-      const r = await API.settings({ tasteDone: true, tasteKinds: [...st.kinds], tasteGenres: [...st.genres], tasteThemes: [...st.themes] }).catch(() => null);
+      const r = await API.settings({ tasteDone: true, sections: SECTIONS.filter(k => st.kinds.has(k)), tasteKinds: [...st.kinds], tasteGenres: [...st.genres], tasteThemes: [...st.themes] }).catch(() => null);
       if (r) S.settings = r.settings;
       localStorage.setItem('orbita.tasteDone', '1');
       recsState.data = null;
       resolve(st);
       if (goRecs) { m.close?.(); location.hash = '#recs'; }
     }
-    el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { const k = b.dataset.kind; if (st.kinds.has(k) && st.kinds.size > 1) st.kinds.delete(k); else st.kinds.add(k); b.classList.toggle('on', st.kinds.has(k)); sfx('tick'); });
+    el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { const k = b.dataset.kind; if (st.kinds.has(k) && st.kinds.size > 1) st.kinds.delete(k); else st.kinds.add(k); b.classList.toggle('on', st.kinds.has(k)); if (st.kinds.has(k)) fetchPool(k); sfx('tick'); });
     el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const g = b.dataset.g; st.genres.has(g) ? st.genres.delete(g) : st.genres.add(g); b.classList.toggle('on', st.genres.has(g)); sfx('tick'); });
     el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const t = b.dataset.t; st.themes.has(t) ? st.themes.delete(t) : st.themes.add(t); b.classList.toggle('on', st.themes.has(t)); sfx('tick'); });
     el.querySelector('[data-skip-test]').onclick = () => { finish(false); m.close?.(); };
@@ -218,7 +220,7 @@ export function tasteTest() {
       stage.innerHTML = '<div class="tt-card sk"></div>';
       const lists = await Promise.all([...st.kinds].map(fetchPool));
       // Перемешиваем типы по очереди, берём самое известное
-      const owned = c => S.items.some(i => (c.source === 'imdb' && i.ids?.imdb === c.id) || (c.source === 'steam' && i.ids?.steam === c.id));
+      const owned = c => S.items.some(i => (c.source === 'imdb' && i.ids?.imdb === c.id) || (c.source === 'steam' && i.ids?.steam === c.id) || (c.source === 'anilist' && String(i.ids?.anilist) === c.id) || (c.source === 'ol' && i.ids?.ol === c.id));
       const per = Math.ceil(18 / lists.length);
       const src = lists.map(l => l.filter(c => c.poster && !owned(c)).slice(0, per + 6));
       for (let r = 0; st.deck.length < 18 && src.some(l => l[r]); r++) for (const l of src) if (l[r] && st.deck.length < 18) st.deck.push(l[r]);
@@ -229,12 +231,12 @@ export function tasteTest() {
       const c = st.deck[st.i];
       prog.style.width = (st.i / st.deck.length * 100) + '%'; num.textContent = `${Math.min(st.i + 1, st.deck.length)} / ${st.deck.length}`;
       if (!c) { stage.innerHTML = `<div class="tt-end"><h2>Готово!</h2><p class="sub">Оценено: ${st.rated}. Собираю подборку под ваш вкус…</p></div>`; setTimeout(() => finish(true), 900); return; }
-      const seen = c.kind === 'game' ? 'Играли' : 'Смотрели';
+      const seen = c.kind === 'game' ? 'Играли' : c.kind === 'book' ? 'Читали' : 'Смотрели';
       stage.innerHTML = `<article class="tt-card">
         <div class="tt-poster"><img src="${esc(thumb(c.poster))}" alt="" referrerpolicy="no-referrer"></div>
         <div class="tt-info"><small>${esc(KIND[c.kind] || '')}${c.year ? ' · ' + c.year : ''}</small><h3>${esc(c.title)}</h3>
           <p class="tt-q">${seen}? Поставьте оценку:</p>${stars10('tt-r')}
-          <div class="tt-acts"><button type="button" class="btn sm" data-want>${I.plus || ''}<span>Хочу</span></button><button type="button" class="btn sm ghost" data-unseen>Не ${c.kind === 'game' ? 'играл' : 'видел'}</button><button type="button" class="btn sm ghost" data-nope>Не моё</button></div></div>
+          <div class="tt-acts"><button type="button" class="btn sm" data-want>${I.plus || ''}<span>Хочу</span></button><button type="button" class="btn sm ghost" data-unseen>Не ${c.kind === 'game' ? 'играл' : c.kind === 'book' ? 'читал' : 'видел'}</button><button type="button" class="btn sm ghost" data-nope>Не моё</button></div></div>
       </article>`;
       const card = stage.querySelector('.tt-card');
       card.querySelector('img').onerror = () => next(card, 0);
@@ -268,7 +270,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
   };
   const draw = ({ flip = false } = {}) => {
     const d = recsState.data;
-    let list = (d?.list || []).filter(c => recsState.kind === 'all' || c.kind === recsState.kind);
+    let list = (d?.list || []).filter(c => recsState.kind === 'all' || sectionOf(c) === recsState.kind);
     if (recsState.mood !== 'any') list = list.map(c => ({ c, m: moodScore(c, recsState.mood) })).filter(x => x.m > 0.5).sort((a, b) => (b.m * 0.35 + b.c.match / 100) - (a.m * 0.35 + a.c.match / 100)).map(x => x.c);
     // FLIP: запоминаем старые позиции карточек и ширины полос вкуса
     const oldPos = new Map(), oldBars = new Map();
@@ -296,7 +298,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
         </article>`).join('')}</div>
       </section>` : ''}
       <div class="toolbar">
-        <div class="seg">${[['all', 'Всё'], ['movie', 'Фильмы'], ['series', 'Сериалы'], ['game', 'Игры']].map(([k, v]) => `<button data-k="${k}" class="${recsState.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <div class="seg">${[['all', 'Всё'], ...enabledSections(S.settings).map(k => [k, KIND_PL[k]])].map(([k, v]) => `<button data-k="${k}" class="${recsState.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
         <div class="seg mood" title="Под настроение">${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" class="${recsState.mood === k ? 'on' : ''}">${v.label}</button>`).join('')}</div>
         <button class="btn sm" data-refresh>${I.refresh}<span>Подобрать заново</span></button>
         ${d?.at ? `<small class="muted">Обновлено ${fmtDate(d.at)}</small>` : ''}
@@ -463,7 +465,7 @@ export function renderStats(root) {
   </section>
   <div class="st-grid">
     <section class="panel"><h2>Средняя оценка по видам</h2>
-      <div class="bars">${['movie', 'series', 'game'].map(k => { const a = avg(rated.filter(i => i.kind === k).map(i => i.user.rating.overall)); return `<div class="bar k-${k}" title="${KIND_PL[k]}: ${a != null ? num(a) : 'нет оценок'}"><span>${KIND_PL[k]}</span><i><u style="--w:${(a || 0) * 10}%"></u></i><b>${a != null ? num(a) : '—'}</b></div>`; }).join('')}</div></section>
+      <div class="bars">${['movie', 'series', 'game', 'anime', 'book'].filter(k => k !== 'anime' && k !== 'book' || S.items.some(i => i.kind === k)).map(k => { const a = avg(rated.filter(i => i.kind === k).map(i => i.user.rating.overall)); return `<div class="bar k-${k}" title="${KIND_PL[k]}: ${a != null ? num(a) : 'нет оценок'}"><span>${KIND_PL[k]}</span><i><u style="--w:${(a || 0) * 10}%"></u></i><b>${a != null ? num(a) : '—'}</b></div>`; }).join('')}</div></section>
     <section class="panel"><h2>Статусы</h2>
       <div class="stack">${status.filter(s => s.n).map(s => `<i class="s-${s.s}" style="flex:${s.n}" title="${STATUS[s.s]}: ${s.n}"></i>`).join('') || '<i style="flex:1"></i>'}</div>
       <ul class="legend">${status.map(s => `<li class="s-${s.s}"><i></i>${STATUS[s.s]} <b>${s.n}</b></li>`).join('')}</ul></section>
@@ -500,6 +502,10 @@ export async function renderSettings(root) {
   <header class="page-h"><div><span class="eyebrow">${I.gear} Настройки</span><h1>Данные и источники</h1>
     <p class="sub">Всё сохраняется автоматически на вашем компьютере. Папка с данными живёт отдельно от приложения, поэтому обновления её не трогают.</p></div></header>
   <div class="set-grid">
+    <section class="panel"><h2>Разделы</h2>
+      <p class="muted">Что показывать в коллекции, поиске и подборе. Выключенное прячется, но ничего не удаляется.</p>
+      <div class="tt-kinds sec-kinds">${SECTIONS.map(k => `<button type="button" class="tt-kind ${enabledSections(s).includes(k) ? 'on' : ''}" data-sec="${k}">${kindIcon(k)}<span>${KIND_PL[k]}</span></button>`).join('')}</div>
+    </section>
     <section class="panel"><h2>Источники</h2>
       <p class="muted">Без ключей работают IMDb, Cinemeta, Wikidata, Википедия, TVMaze, Steam и HowLongToBeat. Ключи добавляют русские описания и кадры из TMDB, рейтинг Кинопоиска и данные RAWG.</p>
       <form class="keys">
@@ -538,6 +544,12 @@ export async function renderSettings(root) {
   </div>`;
   const form = root.querySelector('form.keys');
   form.onsubmit = async e => { e.preventDefault(); const fd = new FormData(form); const r = await API.settings(Object.fromEntries(fd)); S.settings = r.settings; toast('Ключи сохранены. Обновите данные, чтобы подтянуть новые источники.', { action: 'Обновить всё', onAction: () => API.refreshAll() }); };
+  root.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => {
+    const cur = new Set(enabledSections(S.settings)); const k = b.dataset.sec;
+    if (cur.has(k)) { if (cur.size === 1) return toast('Нужен хотя бы один раздел'); cur.delete(k); } else cur.add(k);
+    b.classList.toggle('on', cur.has(k)); sfx('tick');
+    API.settings({ sections: SECTIONS.filter(x => cur.has(x)) }).then(r => { S.settings = r.settings; recsState.data = null; if (!enabledSections(S.settings).includes(S.filter.kind)) S.filter.kind = 'all'; bus.emit('items'); });
+  });
   root.querySelector('[data-refresh-all]').onclick = async () => { await API.refreshAll(); toast('Обновляю данные в фоне — это займёт пару минут'); };
   root.querySelector('[name=autoRefresh]').onchange = e => API.settings({ autoRefresh: e.target.checked }).then(r => S.settings = r.settings);
   const demo = () => { sfx('tick', { force: true }); setTimeout(() => sfx('tick', { force: true }), 110); setTimeout(() => sfx('tick', { force: true }), 220); setTimeout(() => sfx('seat', { force: true }), 400); };

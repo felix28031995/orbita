@@ -18,6 +18,7 @@ function ratingBadge(it) {
   const R = it.meta?.ratings || {};
   const v = R.kp || R.imdb;
   if (v) return `<span class="rb" title="${R.kp ? 'Кинопоиск' : 'IMDb'}">${num(v)}</span>`;
+  if (R.anilist || R.ol) return `<span class="rb" title="${R.anilist ? 'AniList' : 'Читатели'}">${num(R.anilist || R.ol)}</span>`;
   if (R.metacritic) return `<span class="rb" title="Metacritic">${R.metacritic}</span>`;
   if (R.steam?.pct) return `<span class="rb" title="Отзывы Steam">${R.steam.pct}%</span>`;
   return '';

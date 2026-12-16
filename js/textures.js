@@ -111,6 +111,8 @@ function ratingLabel(it) {
   const r = it.user?.rating?.overall; if (r != null) return { v: String(r).replace('.', ','), k: 'моя', mine: true };
   const R = it.meta?.ratings || {};
   if (R.kp || R.imdb) return { v: String(R.kp || R.imdb).replace('.', ','), k: R.kp ? 'КП' : 'IMDb' };
+  if (R.anilist) return { v: String(R.anilist).replace('.', ','), k: 'AniList' };
+  if (R.ol) return { v: String(R.ol).replace('.', ','), k: 'Читатели' };
   if (R.metacritic) return { v: String(R.metacritic), k: 'Metacritic' };
   if (R.steam?.pct) return { v: R.steam.pct + '%', k: 'Steam' };
   return null;

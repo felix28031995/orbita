@@ -1,5 +1,5 @@
 // ОРБИТА — главный модуль: маршруты, панель фильтров, 3D/сетка/список, сценарии завершения
-import { $, $$, esc, bus, title, origTitle, KIND, statusLabel, num, toast, sfx, isAwaited, releaseCountdown, debounce, reduced, STATUS, rarityOf, RARITY, RAR_COLOR } from './util.js';
+import { $, $$, esc, KIND_PL, enabledSections, bus, title, origTitle, KIND, statusLabel, num, toast, sfx, isAwaited, releaseCountdown, debounce, reduced, STATUS, rarityOf, RARITY, RAR_COLOR } from './util.js';
 import { I, kindIcon } from './icons.js';
 import { S, load, connectEvents, filtered, counts, patch } from './state.js';
 import { Gallery } from './gallery3d.js';
@@ -104,7 +104,7 @@ function renderLibrary(animate = false) {
 
 function renderChips() {
   const c = counts();
-  const kinds = [['all', 'Всё', c.total], ['movie', 'Фильмы', c.movie], ['series', 'Сериалы', c.series], ['game', 'Игры', c.game]];
+  const kinds = [['all', 'Всё', c.total], ...enabledSections(S.settings).map(k => [k, KIND_PL[k], c[k]])];
   $('#kinds').innerHTML = kinds.map(([k, v, n]) => `<button data-k="${k}" class="${S.filter.kind === k ? 'on' : ''}">${k !== 'all' ? kindIcon(k) : ''}<span>${v}</span><small>${n}</small></button>`).join('');
   const sts = [['active', 'Активные', c.active], ['planned', 'В планах', c.planned], ['progress', 'В процессе', c.progress], ['awaited', 'Ожидаемые', c.awaited], ['favorite', 'Избранное', c.favorite], ['dropped', 'Заброшенные', c.dropped], ['done', 'Завершённые', c.done], ['all', 'Все статусы', c.all]];
   $('#statuses').innerHTML = sts.map(([k, v, n]) => `<button data-s="${k}" class="chip s-${k} ${S.filter.status === k ? 'on' : ''}" ${!n && k !== S.filter.status && k !== 'active' && k !== 'all' ? 'data-zero' : ''}>${v}<small>${n}</small></button>`).join('')
@@ -117,7 +117,7 @@ function renderHud(it) {
   const m = it.meta || {};
   const R = m.ratings || {};
   const cd = releaseCountdown(it);
-  const rating = it.user?.rating?.overall != null ? `<span class="hr mine">${num(it.user.rating.overall)}<small>моя</small></span>` : (R.kp || R.imdb) ? `<span class="hr">${num(R.kp || R.imdb)}<small>${R.kp ? 'КП' : 'IMDb'}</small></span>` : R.metacritic ? `<span class="hr">${R.metacritic}<small>Metacritic</small></span>` : R.steam ? `<span class="hr">${R.steam.pct}%<small>Steam</small></span>` : '';
+  const rating = it.user?.rating?.overall != null ? `<span class="hr mine">${num(it.user.rating.overall)}<small>моя</small></span>` : (R.kp || R.imdb) ? `<span class="hr">${num(R.kp || R.imdb)}<small>${R.kp ? 'КП' : 'IMDb'}</small></span>` : (R.anilist || R.ol) ? `<span class="hr">${num(R.anilist || R.ol)}<small>${R.anilist ? 'AniList' : 'читатели'}</small></span>` : R.metacritic ? `<span class="hr">${R.metacritic}<small>Metacritic</small></span>` : R.steam ? `<span class="hr">${R.steam.pct}%<small>Steam</small></span>` : '';
   const key = it.id + it.updatedAt + it.metaUpdatedAt;
   if (hud.dataset.key === key) return;
   const changed = hud.dataset.id !== it.id;

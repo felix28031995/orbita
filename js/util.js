@@ -7,10 +7,15 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export const KIND = { movie: 'Фильм', series: 'Сериал', game: 'Игра' };
-export const KIND_PL = { movie: 'Фильмы', series: 'Сериалы', game: 'Игры' };
+export const KIND = { movie: 'Фильм', series: 'Сериал', game: 'Игра', anime: 'Аниме', book: 'Книга', cartoon: 'Мультфильм' };
+export const KIND_PL = { movie: 'Фильмы', series: 'Сериалы', game: 'Игры', anime: 'Аниме', book: 'Книги', cartoon: 'Мульты' };
+// Разделы: мульты — это фильмы и сериалы с жанром «Анимация» (не аниме)
+export const SECTIONS = ['movie', 'series', 'cartoon', 'anime', 'game', 'book'];
+export const isCartoon = it => (it.kind === 'movie' || it.kind === 'series') && (it.meta?.genres || it.genres || []).includes('Анимация') && !(it.meta?.genres || it.genres || []).includes('Аниме');
+export const sectionOf = it => isCartoon(it) ? 'cartoon' : it.kind;
+export const enabledSections = s => { const k = (s || window.__S?.settings || {}).sections; return Array.isArray(k) && k.length ? k : SECTIONS; };
 export const STATUS = { planned: 'В планах', progress: 'В процессе', done: 'Завершено', dropped: 'Заброшено' };
-export const STATUS_VERB = { movie: { done: 'Просмотрено', progress: 'Смотрю' }, series: { done: 'Досмотрено', progress: 'Смотрю' }, game: { done: 'Пройдено', progress: 'Играю' } };
+export const STATUS_VERB = { movie: { done: 'Просмотрено', progress: 'Смотрю' }, series: { done: 'Досмотрено', progress: 'Смотрю' }, game: { done: 'Пройдено', progress: 'Играю' }, anime: { done: 'Досмотрено', progress: 'Смотрю' }, book: { done: 'Прочитано', progress: 'Читаю' } };
 export const statusLabel = (it) => (STATUS_VERB[it.kind]?.[it.status]) || STATUS[it.status];
 
 export const title = it => it?.meta?.titleRu || it?.meta?.titleOrig || 'Без названия';

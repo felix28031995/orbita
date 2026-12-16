@@ -1,5 +1,5 @@
 // Модальные окна: добавление, оценка, подтверждение, просмотр кадров и трейлеров
-import { $, esc, h, bus, KIND, title, origTitle, imgUrl, thumb, today, num, clamp, sfx, toast, debounce, STATUS, reduced, fmtDate } from './util.js';
+import { $, esc, h, bus, enabledSections, KIND, title, origTitle, imgUrl, thumb, today, num, clamp, sfx, toast, debounce, STATUS, reduced, fmtDate } from './util.js';
 import { I, kindIcon } from './icons.js';
 import { S, API, upsert, patch } from './state.js';
 import { posterHTML } from './views.js';
@@ -37,7 +37,8 @@ export function confirmModal(text, { ok = 'Да', cancel = 'Отмена', dange
 
 /* ───────────── Добавление ───────────── */
 export function addDialog(prefill = '') {
-  const kinds = [['auto', 'Всё'], ['movie', 'Фильм'], ['series', 'Сериал'], ['game', 'Игра']];
+  const SK = { movie: 'Фильм', series: 'Сериал', cartoon: 'Мульт', anime: 'Аниме', game: 'Игра', book: 'Книга' };
+  const kinds = [['auto', 'Всё'], ...enabledSections(S.settings).map(k => [k, SK[k]])];
   const m = openModal(`
     <div class="add">
       <h2>Добавить в коллекцию</h2>
@@ -52,7 +53,7 @@ export function addDialog(prefill = '') {
   const el = m.el;
   const q = el.querySelector('#add-q'), res = el.querySelector('#add-res');
   let kind = 'auto', results = [], sel = 0, reqId = 0;
-  const owned = c => S.items.find(i => (c.source === 'imdb' && (i.ids?.imdb === c.id)) || (c.source === 'steam' && i.ids?.steam === c.id) || (c.imdb && i.ids?.imdb === c.imdb));
+  const owned = c => S.items.find(i => (c.source === 'imdb' && (i.ids?.imdb === c.id)) || (c.source === 'steam' && i.ids?.steam === c.id) || (c.source === 'anilist' && String(i.ids?.anilist) === String(c.id)) || (c.source === 'ol' && i.ids?.ol === c.id) || (c.imdb && i.ids?.imdb === c.imdb));
   const render = () => {
     if (!results.length) { res.innerHTML = `<div class="hint">${q.value.trim().length > 1 ? 'Ничего не найдено. Попробуйте оригинальное название или выберите тип.' : 'Начните вводить название. Можно по-русски или в оригинале.'}</div>`; return; }
     res.innerHTML = results.map((c, i) => {
@@ -98,7 +99,7 @@ export function addDialog(prefill = '') {
     const status = el.querySelector('input[name=add-st]:checked').value;
     const scan = el.querySelector('#add-scan');
     scan.hidden = false;
-    const steps = c.kind === 'game' ? ['Steam', 'Wikidata', 'Википедия', 'HowLongToBeat', 'Обложка', 'Кадры и трейлеры'] : ['IMDb', 'Cinemeta', 'Wikidata', 'Википедия', c.kind === 'series' ? 'TVMaze · серии' : 'Рейтинги', 'Постер и трейлеры'];
+    const steps = c.kind === 'book' ? ['Open Library', 'Wikidata', 'Википедия', 'Автор и темы', 'Обложка'] : c.kind === 'anime' ? ['AniList', 'Wikidata', 'Википедия', 'Студия и теги', 'Постер и трейлер'] : c.kind === 'game' ? ['Steam', 'Wikidata', 'Википедия', 'HowLongToBeat', 'Обложка', 'Кадры и трейлеры'] : ['IMDb', 'Cinemeta', 'Wikidata', 'Википедия', c.kind === 'series' ? 'TVMaze · серии' : 'Рейтинги', 'Постер и трейлеры'];
     scan.innerHTML = `<div class="scan-in">
       <div class="scan-poster">${c.thumb ? `<img src="${thumb(c.thumb)}" alt="">` : ''}<i></i></div>
       <div><h3>${esc(c.titleRu || c.title)}</h3><p>Собираю данные из источников</p>
@@ -131,7 +132,7 @@ export function manualDialog(prefill = '') {
       <label>Название<input name="titleRu" value="${esc(prefill)}" required autofocus></label>
       <label>Оригинальное название<input name="title"></label>
       <label>Год<input name="year" type="number" min="1890" max="2100" inputmode="numeric"></label>
-      <label>Тип<select name="kind"><option value="movie">Фильм</option><option value="series">Сериал</option><option value="game">Игра</option></select></label>
+      <label>Тип<select name="kind"><option value="movie">Фильм</option><option value="series">Сериал</option><option value="game">Игра</option><option value="anime">Аниме</option><option value="book">Книга</option></select></label>
       <label class="wide">Описание<textarea name="desc" rows="3"></textarea></label>
       <label class="wide file">Обложка<input name="poster" type="file" accept="image/jpeg,image/png,image/webp"></label>
     </div>
