@@ -1,6 +1,6 @@
 import {
 	Color
-} from '/vendor/three.module.js';
+} from '../../three.module.js';
 import { Pass } from './Pass.js';
 
 /**
