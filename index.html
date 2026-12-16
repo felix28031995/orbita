@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Орбита — медиатека</title>
+<meta name="description" content="Личная 3D-медиатека фильмов, сериалов и игр">
+<meta name="theme-color" content="#060709">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Орбита">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='9' fill='%23f2603c'/%3E%3Cellipse cx='32' cy='32' rx='28' ry='11' fill='none' stroke='%23f2ede4' stroke-width='4' transform='rotate(-22 32 32)'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./css/app.css">
+</head>
+<body data-route="library" data-view="3d">
+<canvas id="stage" aria-label="3D-орбита коллекции"></canvas>
+<canvas id="cosmos" aria-label="Вселенная коллекции"></canvas>
+<div id="u-labels" aria-hidden="true"></div>
+<nav id="u-crumbs" aria-label="Навигация по вселенной"></nav>
+<div class="grain" aria-hidden="true"></div>
+
+<div id="boot"><div class="boot-orbit"><i></i></div><p>Загружаю коллекцию…</p></div>
+
+<header class="top">
+  <a id="logo" href="#" aria-label="Орбита — на главную"><span class="logo-mark"><i></i></span><span class="logo-t">Орбита</span></a>
+  <nav class="nav" aria-label="Разделы">
+    <a href="#" data-r="library" class="on" data-icon="orbit"><span>Коллекция</span><small id="count-total"></small></a>
+    <a href="#archive" data-r="archive" data-icon="archive"><span>Завершённое</span></a>
+    <a href="#recs" data-r="recs" data-icon="spark"><span>Что дальше</span></a>
+    <a href="#stats" data-r="stats" data-icon="chart"><span>Статистика</span></a>
+    <a href="#settings" data-r="settings" data-icon="gear" class="nav-icon" aria-label="Настройки"><span>Настройки</span></a>
+  </nav>
+  <button id="btn-add" class="btn primary add-btn" data-icon="plus"><span>Добавить</span></button>
+</header>
+
+<main>
+  <section class="page on" id="page-library">
+    <div class="filters">
+      <div class="row1">
+        <div class="seg kinds" id="kinds" role="group" aria-label="Тип"></div>
+        <label class="search" data-icon="search"><span class="sr">Поиск по коллекции</span><input id="q" class="bare" type="search" placeholder="Поиск по коллекции" autocomplete="off"></label>
+        <label class="sel"><span class="sr">Сортировка</span><select id="sort">
+          <option value="added">Недавно добавленные</option><option value="updated">Недавно изменённые</option><option value="title">По названию</option>
+          <option value="release">По дате выхода</option><option value="rating">По рейтингу</option><option value="mine">По моей оценке</option><option value="progress">По прогрессу</option>
+        </select></label>
+        <div class="seg views" role="group" aria-label="Вид">
+          <button data-v="3d" data-icon="orbit" title="3D-орбита (1)"><span>3D</span></button>
+          <button data-v="grid" data-icon="grid" title="Сетка (2)"><span>Сетка</span></button>
+          <button data-v="list" data-icon="list" title="Список (3)"><span>Список</span></button>
+        </div>
+        <button id="btn-dice" class="btn icon" data-icon="dice" title="Рулетка вечера: случайное из планов (R)"><span>Что сегодня?</span></button>
+      </div>
+      <div class="chips" id="statuses" role="group" aria-label="Статус"></div>
+    </div>
+    <div id="hud" aria-live="polite"></div>
+    <div class="dock"><div id="dots"></div><span id="pos"></span></div>
+    <p class="hint3d">Листайте колесом, свайпом или стрелками · клик по центральной карточке — рассмотреть · тяните карточку вниз в воронку, чтобы отметить завершённой</p>
+    <p class="hint-inspect">Тяните — вращать · колесо — приблизить · клик — перевернуть · двойной клик — открыть · Esc — назад</p>
+    <div id="grid" class="grid"></div>
+    <div id="list" class="list"></div>
+    <div id="empty" class="empty" hidden></div>
+  </section>
+  <section class="page" id="page-archive"><div class="inner"></div></section>
+  <section class="page" id="page-recs"><div class="inner"></div></section>
+  <section class="page" id="page-stats"><div class="inner"></div></section>
+  <section class="page" id="page-settings"><div class="inner"></div></section>
+</main>
+
+<div id="portal" title="Горизонт событий — перетащите сюда карточку, чтобы завершить. Клик — открыть завершённое">
+  <div class="ph"><canvas></canvas></div>
+  <div class="pl"><span class="pl-idle">Завершено <b>0</b></span><span class="pl-armed">Бросьте сюда, чтобы завершить</span><span class="pl-hot">Отпустите</span></div>
+</div>
+
+<div id="seeding"><div class="boot-orbit sm"><i></i></div><div><p>Собираю стартовую коллекцию из открытых источников</p><b></b></div></div>
+<div id="offline" hidden>Нет связи с сервером медиатеки. Изменения сохранятся, как только он снова запустится.</div>
+<div id="detail-root"></div>
+<div id="modals"></div>
+<div id="toasts" aria-live="polite"></div>
+
+<script type="module" src="./js/web/boot.js"></script>
+</body>
+</html>
