@@ -1,0 +1,1 @@
+{ "rewrites": [{ "source": "/px", "destination": "/api/px" }], "cleanUrls": false }

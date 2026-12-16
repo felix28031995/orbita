@@ -21,7 +21,12 @@ async function withHostSlot(host, fn, limit = 4) {
   q.active++;
   try { return await fn(); } finally { q.active--; const n = q.waiters.shift(); if (n) n(); }
 }
-const proxyUrl = () => { try { return (globalThis.__orbitaSettings?.() || {}).proxyUrl || ''; } catch { return ''; } };
+// Прокси: из настроек, иначе свой (сайт на Vercel отдаёт /px), иначе общий адрес Орбиты на Vercel
+const proxyUrl = () => {
+  try { const s = (globalThis.__orbitaSettings?.() || {}).proxyUrl; if (s) return s; } catch {}
+  if (typeof location !== 'undefined' && /\.vercel\.app$/.test(location.hostname)) return location.origin + '/px?url=';
+  return globalThis.__orbitaProxy || '';
+};
 // Заголовки, которые браузер запрещает или которые ломают CORS-запрос
 const DROP = /^(user-agent|referer|cookie|origin|accept-language)$/i;
 
