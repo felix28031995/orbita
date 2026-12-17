@@ -1,5 +1,6 @@
 // Живой трейлер в карусели: если задержаться на центральной карточке, через пару секунд
 // поверх неё без звука начинает играть трейлер (Steam-видео или YouTube). Любое движение — плавно гаснет.
+import { mobileLite } from './render-budget.js';
 import { bus, reduced, perfMark } from './util.js';
 
 const LOAD = 120;   // начинаем грузить почти сразу (невидимо)
@@ -19,9 +20,11 @@ export function initPreview(gallery, canRun) {
   const el = document.createElement('div'); el.id = 'tpreview'; el.setAttribute('aria-hidden', 'true');
   document.body.append(el);
   let timer = null, cur = null, hls = null, since = 0, armAt = 0;
-  const off = () => localStorage.getItem('orbita.preview') === 'off';
+  const off = () => (localStorage.getItem('orbita.preview') || (mobileLite?'off':'on')) === 'off';
 
+  let frame = 0;
   const stop = () => {
+    cancelAnimationFrame(frame); frame = 0;
     clearTimeout(timer); timer = null;
     if (!cur) return;
     cur = null; gallery.previewId = null; el.classList.remove('on'); try { el.querySelector('video')?.pause(); } catch {}
@@ -35,11 +38,12 @@ export function initPreview(gallery, canRun) {
   };
   async function start(it) {
     timer = null;
-    if (!canRun() || !still()) { armAt = 0; timer = setTimeout(() => start(it), 100); return; }
+    if (!canRun())return;
+    if (!still()) { armAt = 0; timer = setTimeout(() => start(it), 100); return; }
     if (!armAt) armAt = performance.now() - 60; // отсчёт секунды — с момента остановки
     const tr = it.meta.trailers.find(t => t.type === 'hls' || t.type === 'mp4') || it.meta.trailers.find(t => t.type === 'youtube');
     if (!tr) return;
-    perfMark('trailer-start'); cur = it.id; gallery.previewId = it.id; since = performance.now(); gallery.cards?.get(it.id)?.tiltT?.set(0, 0);
+    perfMark('trailer-start'); cur = it.id; frame = requestAnimationFrame(tick); gallery.previewId = it.id; since = performance.now(); gallery.cards?.get(it.id)?.tiltT?.set(0, 0);
     el.innerHTML = '<div class="tp-media"></div><span class="tp-badge"><i></i>Трейлер · без звука</span>';
     const box = el.firstChild; const id = it.id;
     // Досмотрел превью ~8 с — это сигнал интереса для подбора
@@ -87,15 +91,16 @@ export function initPreview(gallery, canRun) {
 
   // Слежение: держим окно точно над карточкой, гасим при движении
   const tick = () => {
-    requestAnimationFrame(tick);
+    frame = 0;
     if (!cur) return;
     if (!canRun() || !still() || gallery.activeId !== cur) { const it = gallery.activeItem; stop(); if (it && canRun()) arm(it); return; }
+    frame = requestAnimationFrame(tick);
     const r = gallery.cardRect(cur); if (!r) return;
     el.style.transform = `translate(${r.left}px, ${r.top}px)`; el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
     el.style.setProperty('--tp-r', Math.round(r.width * 0.035) + 'px');
     void since;
   };
-  requestAnimationFrame(tick);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
   bus.on('gallery:active', arm);
   bus.on('detail:closed', () => { if (!cur) arm(gallery.activeItem); });
   addEventListener('blur', stop);

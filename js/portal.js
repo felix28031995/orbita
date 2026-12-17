@@ -1,3 +1,4 @@
+import { mobileLite, onDemand } from './render-budget.js';
 // «Горизонт событий» — анимированная корзина завершённых произведений + перетаскивание карточек из DOM-видов.
 import { bus, clamp, lerp, sfx, reduced, $ } from './util.js';
 
@@ -40,18 +41,18 @@ export class Portal {
   constructor(root) {
     this.root = root;
     this.canvas = root.querySelector('canvas');
-    this.gl = this.canvas.getContext('webgl', { premultipliedAlpha: false, alpha: true, antialias: true });
+    this.gl = mobileLite ? null : this.canvas.getContext('webgl', { premultipliedAlpha: false, alpha: true, antialias: true });
     this.p = 0; this.pT = 0; this.arm = 0; this.armT = 0; this.shock = 0; this.accent = [1, 0.35, 0.21];
     this.active = false; this.onAbsorb = null;
     this.t0 = performance.now();
     if (this.gl) this._initGL();
-    this._loop = this._loop.bind(this); requestAnimationFrame(this._loop);
-    bus.on('accent', rgb => { this.accentT = rgb.map(x => x / 255); });
-    bus.on('drag:start', () => { this.armT = 1; this.root.classList.add('armed'); document.body.classList.add('dragging'); });
+    this.wake = this.gl ? onDemand(() => this._loop()) : () => {};
+    bus.on('accent', rgb => { this.accentT = rgb.map(x => x / 255); this.wake(900); });
+    bus.on('drag:start', () => { this.armT = 1; this.wake(750); this.root.classList.add('armed'); document.body.classList.add('dragging'); });
     bus.on('drag:move', ({ x, y, out }) => {
       const c = this.center();
       const d = Math.hypot(x - c.x, y - c.y);
-      this.pT = clamp(1 - (d - 60) / 520, 0, 1);
+      this.wake(550); this.pT = clamp(1 - (d - 60) / 520, 0, 1);
       const magnet = d < 200 ? 1 - d / 200 : 0;
       const inside = d < 130;
       this.root.classList.toggle('hot', inside);
@@ -63,7 +64,7 @@ export class Portal {
     bus.on('drag:end', ({ item, x, y, out }) => {
       const c = this.center();
       const inside = x != null && Math.hypot(x - c.x, y - c.y) < 130;
-      this.armT = 0; this.pT = 0; this._wasInside = false;
+      this.wake(750); this.armT = 0; this.pT = 0; this._wasInside = false;
       this.root.classList.remove('armed', 'hot'); document.body.classList.remove('dragging');
       this.root.style.setProperty('--p', 0);
       if (inside && item && item.status !== 'done') {
@@ -74,7 +75,7 @@ export class Portal {
     root.addEventListener('click', () => bus.emit('portal:click'));
   }
   center() { const r = this.root.querySelector('.ph').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
-  absorb() { this.shock = 0.001; this.p = 1; sfx('drop'); this.root.classList.add('flash'); setTimeout(() => this.root.classList.remove('flash'), 700); }
+  absorb() { this.wake(900); this.shock = 0.001; this.p = 1; sfx('drop'); this.root.classList.add('flash'); setTimeout(() => this.root.classList.remove('flash'), 700); }
   setCount(n) { const b = this.root.querySelector('b'); if (b && b.textContent !== String(n)) { b.textContent = n; b.animate?.([{ transform: 'scale(1.6)' }, { transform: 'scale(1)' }], { duration: 500, easing: 'cubic-bezier(.2,.8,.2,1.4)' }); } }
 
   _initGL() {
@@ -88,8 +89,6 @@ export class Portal {
     const dpr = Math.min(2, devicePixelRatio || 1); this.canvas.width = this.canvas.height = Math.round(260 * dpr);
   }
   _loop() {
-    requestAnimationFrame(this._loop);
-    if (document.hidden || !this.gl) return;
     const gl = this.gl;
     this.p = lerp(this.p, this.pT, 0.12); this.arm = lerp(this.arm, this.armT, 0.08);
     if (this.accentT) this.accent = this.accent.map((v, i) => lerp(v, this.accentT[i], 0.05));
@@ -100,6 +99,7 @@ export class Portal {
     gl.uniform1f(this.u.uP, this.p); gl.uniform1f(this.u.uShock, this.shock); gl.uniform1f(this.u.uArm, this.arm);
     gl.uniform3f(this.u.uA, ...this.accent);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return this.shock > 0;
   }
 }
 

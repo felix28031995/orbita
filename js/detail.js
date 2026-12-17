@@ -1,13 +1,24 @@
 // Страница произведения: интерактивная карточка с данными, трекерами и заметками
-import { $, esc, title, origTitle, imgUrl, KIND, STATUS, STATUS_VERB, num, fmtDate, runtimeLabel, hoursLabel, plural, releaseCountdown, daysUntil, debounce, bus, toast, sfx, today, thumb, webImg, clamp } from './util.js';
+import { $, webImg, esc, title, origTitle, imgUrl, KIND, STATUS, STATUS_VERB, num, fmtDate, runtimeLabel, hoursLabel, plural, releaseCountdown, daysUntil, debounce, bus, toast, sfx, today, thumb, clamp } from './util.js';
 import { I, kindIcon } from './icons.js';
 import { S, API, patch, upsert } from './state.js';
+import { gamesHTML,seasonPicker,bindSeasonPicker } from './media-series-ui.js';
+import { watchState as episodeState } from './watch-model.js';
+import { watchHTML, bindWatch, whereButton } from './watch.js';
 import { posterHTML } from './views.js';
+import {bindLocalBook} from './reader/index.js';
+import { bookReadingHTML, bindBookReading } from './books.js';
+import {rateBook} from './book-rating.js';
+import {searchBooksDialog} from './book-search.js';
 import { rateDialog, lightbox, trailer, confirmModal, openModal } from './dialogs.js';
 
 let current = null; // {id, el}
 const CRIT_RU = { plot: 'Сюжет', characters: 'Персонажи', atmosphere: 'Атмосфера', visual: 'Визуал', surprise: 'Неожиданность', gameplay: 'Геймплей', variety: 'Механики', staging: 'Постановка', difficulty: 'Сложность' };
 
+bus.on('open:watch',id=>{
+  openDetail(id);
+  if(current?.id===id)current.el.querySelector('[data-where]')?.click();
+});
 export function isOpen() { return !!current; }
 export function openDetail(id, { fromRect } = {}) {
   const it = S.items.find(x => x.id === id);
@@ -30,7 +41,7 @@ export function openDetail(id, { fromRect } = {}) {
     target.style.opacity = 0;
     ghost.animate([{ transform: `translate(${fromRect.left - tr.left}px, ${fromRect.top - tr.top}px) scale(${fromRect.width / tr.width}, ${fromRect.height / tr.height})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 560, easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = () => { ghost.remove(); target.style.opacity = ''; };
   }
-  history.replaceState(null, '', '#item-' + id);
+  history.replaceState(null, '', location.pathname + '#item-' + id);
   sfx('open');
 }
 export function closeDetail(instant = false) {
@@ -60,13 +71,14 @@ function render(first) {
     if (!current.pending) { current.pending = true; ae.addEventListener('blur', () => setTimeout(() => { if (current) { current.pending = false; render(false); } }, 150), { once: true }); }
     return;
   }
-  const backdrop = webImg(imgUrl(it.images?.backdrop) || imgUrl(it.images?.poster), 1280);
+  const bg=imgUrl(it.images?.backdrop)||imgUrl(it.images?.poster);const backdrop = it.kind==='book'?bg:webImg(bg,1280);
   const shots = (it.images?.screens || []).map(imgUrl).filter(Boolean);
   const shotsRemote = !shots.length ? (it.images?.screenUrls || []).map(thumb) : [];
   const allShots = shots.length ? shots : shotsRemote;
   const cd = releaseCountdown(it);
   const verb = STATUS_VERB[it.kind] || {};
   const facts = [];
+  if (it.kind === 'book' && m.author) facts.push(['Автор',m.author]);
   if (m.released) facts.push(['Дата выхода', fmtDate(m.released) + (daysUntil(m.released) > 0 ? ' (ожидается)' : '')]);
   if (it.kind === 'movie' && m.runtime) facts.push(['Длительность', runtimeLabel(m.runtime)]);
   if (it.kind === 'series') {
@@ -84,39 +96,28 @@ function render(first) {
     if (m.publishers?.length && m.publishers.join() !== m.developers?.join()) facts.push(['Издатель', m.publishers.join(', ')]);
     if (m.priceLabel) facts.push(['Цена в Steam', m.priceLabel]);
   }
-  if (it.kind === 'anime') {
-    if (m.format) facts.push(['Формат', m.format]);
-    if (m.episodes) facts.push(['Эпизоды', `${m.episodes}${m.runtime ? ' × ' + runtimeLabel(m.runtime) : ''}`]);
-    if (m.seriesStatus) facts.push(['Статус', m.seriesStatus]);
-    if (m.studios?.length) facts.push(['Студия', m.studios.join(', ')]);
-  }
-  if (it.kind === 'book') {
-    if (m.authors?.length) facts.push(['Автор', m.authors.join(', ')]);
-    if (m.year) facts.push(['Впервые издана', String(m.year)]);
-    if (m.pages) facts.push(['Объём', `~${m.pages} стр.`]);
-    if (m.ratings?.ol) facts.push(['Оценка читателей', `${num(m.ratings.ol)}/10${m.ratings.olCount ? ` · ${m.ratings.olCount} ${plural(m.ratings.olCount, 'оценка', 'оценки', 'оценок')}` : ''}`]);
-  }
-  if (Object.keys(m.themes || {}).length) facts.push(['Сюжет и подача', Object.keys(m.themes).slice(0, 7).join(', ')]);
-  if (m.directors?.length && it.kind !== 'book') facts.push([it.kind === 'series' ? 'Создатели' : it.kind === 'anime' ? 'Режиссёр и автор' : 'Режиссёр', m.directors.join(', ')]);
+  if (m.directors?.length) facts.push([it.kind === 'series' ? 'Создатели' : 'Режиссёр', m.directors.join(', ')]);
   if (m.cast?.length) facts.push(['В ролях', m.cast.slice(0, 5).join(', ')]);
   if (m.country) facts.push(['Страна', m.country]);
-  const links = Object.entries({ kp: 'Кинопоиск', imdb: 'IMDb', steam: 'Steam', shikimori: 'Shikimori', anilist: 'AniList', mal: 'MyAnimeList', livelib: 'LiveLib', litres: 'ЛитРес', ol: 'Open Library', hltb: 'HowLongToBeat', wiki: 'Википедия', tmdb: 'TMDB', website: 'Сайт' }).filter(([k]) => m.links?.[k]).map(([k, v]) => `<a href="${esc(m.links[k])}" target="_blank" rel="noopener">${esc(v)} ${I.ext}</a>`).join('');
+  const links = Object.entries({ kp: 'Кинопоиск', imdb: 'IMDb', steam: 'Steam', hltb: 'HowLongToBeat', wiki: 'Википедия', tmdb: 'TMDB', website: 'Сайт' }).filter(([k]) => m.links?.[k]).map(([k, v]) => `<a href="${esc(m.links[k])}" target="_blank" rel="noopener">${esc(v)} ${I.ext}</a>`).join('');
 
   el.innerHTML = `
   <div class="d-bg" ${backdrop ? `style="--bd:url('${backdrop}')"` : ''}></div>
   <div class="d-scroll">
     <button class="d-close" aria-label="Закрыть">${I.back}<span>Назад</span></button>
+    ${whereButton(it,'btn primary ow-top')}
     <section class="d-hero">
       <div class="d-poster">${posterHTML(it)}<div class="d-refl"></div></div>
       <div class="d-head">
         <span class="eyebrow">${kindIcon(it.kind)} ${esc(KIND[it.kind])}${m.year ? ' · ' + m.year : ''}${it.kind === 'movie' && m.runtime ? ' · ' + runtimeLabel(m.runtime) : ''}${it.kind === 'series' && m.seasons ? ` · ${m.seasons} ${plural(m.seasons, 'сезон', 'сезона', 'сезонов')}` : ''}</span>
         <h1>${esc(title(it))}</h1>
+        ${it.kind === 'book' && m.author ? '<p class="orig">'+esc(m.author)+'</p>' : ''}
         ${origTitle(it) ? `<p class="orig">${esc(origTitle(it))}</p>` : ''}
         ${cd ? `<p class="cd">${I.clock} ${esc(cd)}</p>` : ''}
         <div class="chips">${(m.genres || []).map(g => `<button class="chip" data-genre="${esc(g)}">${esc(g)}</button>`).join('')}</div>
         <div class="rings">
           ${u.rating?.overall != null ? ratingRing('Моя', u.rating.overall, 10) : ''}
-          ${ratingRing('Кинопоиск', R.kp, 10)}${ratingRing('IMDb', R.imdb, 10)}${ratingRing('TMDB', R.tmdb, 10)}${ratingRing('AniList', R.anilist, 10)}${ratingRing('Читатели', R.ol, 10)}
+          ${ratingRing('Кинопоиск', R.kp, 10)}${ratingRing('IMDb', R.imdb, 10)}${ratingRing('TMDB', R.tmdb, 10)}
           ${ratingRing('Metacritic', R.metacritic, 100, R.metacritic)}${R.steam ? ratingRing('Steam', R.steam.pct, 100, R.steam.pct + '%') : ''}${ratingRing('TVMaze', R.tvmaze, 10)}
         </div>
         <div class="d-actions">
@@ -124,6 +125,7 @@ function render(first) {
           <button class="btn icon ${it.favorite ? 'on' : ''}" data-act="fav" title="Избранное">${it.favorite ? I.starFill : I.star}<span>${it.favorite ? 'В избранном' : 'В избранное'}</span></button>
           ${m.trailers?.length ? `<button class="btn primary" data-act="trailer">${I.play}<span>Трейлер</span></button>` : ''}
           <button class="btn" data-act="rate">${I.star}<span>${u.rating?.overall != null ? 'Изменить оценку' : 'Оценить'}</span></button>
+          ${it.kind==='book'?'<button type="button" class="btn" data-act="find-cover">'+(it.images?.poster?'Заменить обложку':'Найти обложку')+'</button>':''}
           <div class="more"><button class="btn icon" data-act="more" aria-label="Ещё">⋯</button>
             <div class="menu" hidden>
               <button data-act="refresh">${I.refresh} Обновить данные</button>
@@ -136,13 +138,15 @@ function render(first) {
     </section>
     <div class="d-body">
       <div class="d-main">
-        ${(m.descRu || m.descEn) ? `<section class="d-sec"><h2>${{ game: 'Об игре', series: 'О сериале', anime: 'Об аниме', book: 'О книге' }[it.kind] || 'О фильме'}</h2>
+        ${watchHTML(it)}${gamesHTML(it)}
+        ${(m.descRu || m.descEn) ? `<section class="d-sec"><h2>О ${it.kind === 'game' ? 'игре' : it.kind === 'series' ? 'сериале' : 'фильме'}</h2>
           <p class="desc">${esc(m.descRu || m.descEn)}</p>
           ${!m.descRu && m.descEn ? `<p class="muted small">Русского описания пока нет в открытых источниках. Добавьте ключ TMDB или Кинопоиска в настройках — и оно подтянется само.</p>` : ''}
           ${m.aboutRu ? `<p class="desc sec">${esc(m.aboutRu)}</p>` : ''}
           ${m.descRu && m.descEn ? `<details class="orig-desc" data-k="en"><summary>Описание в оригинале</summary><p class="desc">${esc(m.descEn)}</p></details>` : ''}</section>` : ''}
         ${it.kind === 'series' ? episodesHTML(it) : ''}
         ${it.kind === 'game' ? gameProgressHTML(it) : ''}
+        ${it.kind === 'book' ? bookReadingHTML(it) : ''}
         ${m.trailers?.length ? `<section class="d-sec"><h2>Трейлеры</h2><div class="trailers">${m.trailers.map((t, i) => `<button class="tr" data-tr="${i}"><span class="tr-img" style="background-image:url('${t.type === 'youtube' ? thumb(`https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`) : t.thumb ? thumb(t.thumb) : ''}')"></span><span class="tr-play">${I.play}</span><span class="tr-t">${esc(t.title || 'Трейлер')}</span></button>`).join('')}</div></section>` : ''}
         ${allShots.length ? `<section class="d-sec"><h2>Кадры</h2><div class="shots" tabindex="0">${allShots.map((s, i) => `<button class="shot" data-shot="${i}"><img src="${s}" alt="Кадр ${i + 1}" loading="lazy"></button>`).join('')}</div></section>` : ''}
         <section class="d-sec"><h2>Мои заметки</h2><textarea name="notes" class="notes" rows="4" placeholder="Мысли, теории, с кем смотреть, где остановился…">${esc(u.notes || '')}</textarea><small class="saved">Сохраняется автоматически</small></section>
@@ -166,15 +170,17 @@ function episodesHTML(it) {
   if (!eps.length) return `<section class="d-sec"><h2>Серии</h2><p class="muted">Список серий пока недоступен. Он появится, как только источники опубликуют расписание.</p></section>`;
   const watched = new Set(it.user.watched || []);
   const seasons = [...new Set(eps.map(e => e.s))];
-  const cur = current.tab ?? (seasons.find(s => eps.some(e => e.s === s && !watched.has(`${e.s}x${e.e}`))) ?? seasons[0]);
+  const mark=episodeState(it);
+  const cur = current.tab ?? (mark.marked ? mark.s : null) ?? (seasons.find(s => eps.some(e => e.s === s && !watched.has(`${e.s}x${e.e}`))) ?? seasons[0]);
   current.tab = cur;
   const total = eps.length, w = eps.filter(e => watched.has(`${e.s}x${e.e}`)).length;
-  const next = eps.find(e => !watched.has(`${e.s}x${e.e}`));
+  const next = (mark.marked&&eps.find(e=>e.s===mark.s&&e.e===mark.e)) || eps.find(e => !watched.has(`${e.s}x${e.e}`));
   const td = today();
   return `<section class="d-sec eps"><div class="sec-h"><h2>Серии</h2><span class="ep-count"><b>${w}</b> из ${total}</span></div>
     <div class="ep-bar"><i style="width:${total ? w / total * 100 : 0}%"></i></div>
-    ${next ? `<div class="ep-next"><div><small>Следующая</small><b>S${next.s}E${next.e}${next.t ? ' · ' + esc(next.t) : ''}</b>${next.d ? `<small>${next.d > td ? 'Выйдет ' : ''}${fmtDate(next.d)}</small>` : ''}</div>${!next.d || next.d <= td ? `<button class="btn primary" data-ep-next="${next.s}x${next.e}">${I.check}<span>Посмотрел</span></button>` : ''}</div>` : `<div class="ep-next done"><b>Всё просмотрено</b></div>`}
+    ${next ? `<div class="ep-next"><div><small>${mark.marked?"Продолжить":"Следующая"}</small><b>S${next.s}E${next.e}${next.t ? ' · ' + esc(next.t) : ''}</b>${next.d ? `<small>${next.d > td ? 'Выйдет ' : ''}${fmtDate(next.d)}</small>` : ''}</div>${!next.d || next.d <= td ? `<button class="btn primary" data-ep-next="${next.s}x${next.e}">${I.check}<span>Посмотрел</span></button>` : ''}</div>` : `<div class="ep-next done"><b>Всё просмотрено</b></div>`}
     <div class="seasons" role="tablist">${seasons.map(s => { const se = eps.filter(e => e.s === s); const sw = se.filter(e => watched.has(`${e.s}x${e.e}`)).length; return `<button role="tab" data-season="${s}" class="${s === cur ? 'on' : ''} ${sw === se.length ? 'full' : ''}">Сезон ${s}<small>${sw}/${se.length}</small></button>`; }).join('')}</div>
+    ${seasonPicker(it,cur)}
     <div class="ep-grid">${eps.filter(e => e.s === cur).map(e => { const k = `${e.s}x${e.e}`; const future = e.d && e.d > td; return `<button class="ep ${watched.has(k) ? 'w' : ''} ${future ? 'future' : ''}" data-ep="${k}" title="${esc(`S${e.s}E${e.e}${e.t ? ' · ' + e.t : ''}${e.d ? ' · ' + fmtDate(e.d) : ''}`)}"><b>${e.e}</b><span>${esc(e.t || '')}</span>${e.d ? `<small>${fmtDate(e.d, false)}</small>` : ''}</button>`; }).join('')}</div>
     <div class="ep-tools"><button class="link" data-season-all="${cur}">Отметить весь сезон</button><button class="link" data-season-none="${cur}">Снять отметки сезона</button><small>Shift + клик — отметить все серии до выбранной</small></div>
   </section>`;
@@ -219,6 +225,7 @@ function bind(it, shots) {
   const el = current.el;
   const q = s => el.querySelector(s);
   q('.d-close').onclick = () => closeDetail();
+  if (it.kind === 'book') { bindBookReading(el,it); bindLocalBook(el,it); }
   // Параллакс постера
   const poster = q('.d-poster');
   const hero = q('.d-hero');
@@ -239,7 +246,8 @@ function bind(it, shots) {
     else { patch(it.id, { status: st }); sfx('tick'); if (it.status === 'done') toast('Возвращено из архива'); }
   });
   el.querySelectorAll('[data-act=fav]').forEach(b => b.onclick = () => { patch(it.id, { favorite: !it.favorite }); sfx('tick'); });
-  el.querySelectorAll('[data-act=rate]').forEach(b => b.onclick = () => rateDialog(it));
+  el.querySelectorAll('[data-act=rate]').forEach(b => b.onclick = () => it.kind==='book'?rateBook(it):rateDialog(it));
+  q('[data-act=find-cover]')?.addEventListener('click',()=>searchBooksDialog(title(it),{coverForId:it.id}));
   el.querySelectorAll('[data-act=trailer]').forEach(b => b.onclick = () => trailer(it.meta.trailers[0], it));
   el.querySelectorAll('[data-tr]').forEach(b => b.onclick = () => trailer(it.meta.trailers[+b.dataset.tr], it));
   el.querySelectorAll('[data-shot]').forEach(b => b.onclick = () => lightbox(shots, +b.dataset.shot));
@@ -247,6 +255,7 @@ function bind(it, shots) {
   const more = q('.more');
   q('[data-act=more]').onclick = e => { e.stopPropagation(); const mn = more.querySelector('.menu'); mn.hidden = !mn.hidden; };
   el.addEventListener('click', e => { if (!e.target.closest('.more')) more.querySelector('.menu').hidden = true; });
+  if(it.kind === 'book')q('[data-act=refresh]').hidden=true;
   q('[data-act=refresh]').onclick = async () => { more.querySelector('.menu').hidden = true; toast('Обновляю данные…'); try { const r = await API.refresh(it.id); upsert(r.item); toast('Данные обновлены'); } catch (e) { toast('Не удалось: ' + e.message, { kind: 'err' }); } };
   q('[data-act=poster]').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -264,6 +273,8 @@ function bind(it, shots) {
   const saveNotes = debounce(() => { patch(it.id, { user: { notes: notes.value } }).then(() => { const s = q('.saved'); if (s) { s.textContent = 'Сохранено'; s.classList.add('ok'); } }); }, 600);
   notes.addEventListener('input', () => { q('.saved').textContent = 'Сохраняю…'; q('.saved').classList.remove('ok'); saveNotes(); });
   // Серии
+  bindWatch(el,it);
+  if(it.kind==='series')bindSeasonPicker(el);
   if (it.kind === 'series') bindEpisodes(it);
   if (it.kind === 'game') bindGame(it);
 }

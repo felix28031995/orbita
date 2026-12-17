@@ -1,3 +1,4 @@
+import { occluded } from './render-budget.js';
 // «Вселенная»: Фильмы, Сериалы и Игры — звёздные системы, жанры — планеты, произведения — спутники-постеры.
 // Кинематографичный рендер: HDR → bloom → тональная кривая ACES → плёночная обработка (виньетка, зерно, хроматизм).
 import * as THREE from '../vendor/three.module.js';
@@ -7,11 +8,11 @@ import { UnrealBloomPass } from '../vendor/addons/postprocessing/UnrealBloomPass
 import { OutputPass } from '../vendor/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from '../vendor/addons/postprocessing/ShaderPass.js';
 import { posterCanvas } from './textures.js';
-import { clamp, lerp, bus, sfx, esc, title, KIND_PL, rarityOf, reduced } from './util.js';
+import { posterSource, clamp, lerp, bus, sfx, esc, title, KIND_PL, rarityOf, reduced } from './util.js';
 
 // Цвета звёзд по реальной температуре: жёлто-белая (G), голубая (B), красный гигант (M)
-const STAR_COLOR = { movie: '#ffcf8a', series: '#8fb6ff', game: '#ff6040' };
-const SYS_POS = { movie: new THREE.Vector3(-17, 0, 2), series: new THREE.Vector3(17, 1.5, -3), game: new THREE.Vector3(0, -1, -21) };
+const STAR_COLOR = { book:'#88ddd0', movie: '#ffcf8a', series: '#8fb6ff', game: '#ff6040' };
+const SYS_POS = { book:new THREE.Vector3(0,0,18), movie: new THREE.Vector3(-17, 0, 2), series: new THREE.Vector3(17, 1.5, -3), game: new THREE.Vector3(0, -1, -21) };
 const RAR_EDGE = [['#ffffff', 0.12], ['#bcd3ff', 0.55], ['#c99bff', 1.1], ['#ffcf6e', 2.2]];
 
 // Палитры правдоподобных планет
@@ -338,14 +339,14 @@ export class Universe {
 
   /* ───────── Построение из коллекции ───────── */
   setItems(items) {
-    const sig = items.map(i => i.id + ':' + (i.meta?.genres || [])[0] + ':' + i.status + ':' + (i.images?.poster?.file || '') + ':' + (i.rating?.score ?? '')).join('|');
+    const sig = items.map(i => i.id + ':' + (i.meta?.genres || [])[0] + ':' + i.status + ':' + posterSource(i) + ':' + (i.user?.rating?.overall ?? '')).join('|');
     if (sig === this._sig) return;
     this._sig = sig;
     for (const o of [...this.root.children]) { this.root.remove(o); o.traverse?.(m => { m.geometry?.dispose?.(); if (m.material) { m.material.map?.dispose?.(); m.material.uniforms?.map?.value?.dispose?.(); m.material.dispose?.(); } }); }
     this.systems.clear(); this.planets = []; this.moons = []; this.labelsEl.innerHTML = ''; this.labels = []; this.tip = null; this.hover = null;
-    const byKind = { movie: [], series: [], game: [] };
+    const byKind = { book:[], movie: [], series: [], game: [] };
     for (const it of items) byKind[it.kind]?.push(it);
-    for (const kind of ['movie', 'series', 'game']) {
+    for (const kind of ['movie','series','game','book']) {
       const list = byKind[kind];
       const center = SYS_POS[kind];
       const sysG = new THREE.Group(); sysG.position.copy(center); this.root.add(sysG);
@@ -517,7 +518,7 @@ export class Universe {
 
   _loop() {
     requestAnimationFrame(this._loop);
-    if (!this.active || document.hidden) return;
+    if (!this.active || document.hidden || occluded()) return;
     const dt = Math.min(0.05, this.clock.getDelta()), t = this.clock.elapsedTime;
     const still = reduced();
     const q = this._q || (this._q = new THREE.Quaternion());

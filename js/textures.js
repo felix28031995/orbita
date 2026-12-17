@@ -1,23 +1,41 @@
 // Подготовка постеров: единый формат 2:3 без обрезки и искажений + извлечение цвета
-import { imgUrl, webImg, title, KIND, statusLabel, esc, perfMark } from './util.js';
+import { posterSource, imgUrl, webImg, title, KIND, statusLabel, esc, perfMark } from './util.js';
 
+import { mobileLite } from './render-budget.js';
 const W = 400, H = 600, R = 18; // логическая сетка рисования
-const SC = 1.6; // реальное разрешение текстуры 640×960 — постер чёткий даже на активной карте крупным планом
+const SC = mobileLite ? 1 : 1.6; // 400×600 on touch, 640×960 on desktop.
+const maxPosters = mobileLite ? 12 : 24;
+const maxImages = mobileLite ? 16 : 40;
 const cache = new Map(); // key -> Promise<{canvas,color}>
 const imgCache = new Map();
+// Never close a live ImageBitmap here: a visible material may still use it.
+function remember(map,key,value,limit){
+  map.delete(key);map.set(key,value);
+  if(map.size>limit)map.delete(map.keys().next().value);
+  return value;
+}
 
 export function loadImage(src) {
   if (!src) return Promise.resolve(null);
-  if (imgCache.has(src)) return imgCache.get(src);
+  if (imgCache.has(src)) return remember(imgCache,src,imgCache.get(src),maxImages);
   // Веб: сначала уменьшенная копия с CORS (без неё WebGL не примет картинку с чужого сайта), потом оригинал
-  const alt = webImg(src, 640);
-  if (alt !== src) { const p = loadImage1(alt).then(i => i || loadImage1(src)); imgCache.set(src, p); return p; }
-  const p = loadImage1(src); imgCache.set(src, p); return p;
+  const alt = /^(?:data:|\.\/covers\/|https:\/\/(?:covers\.openlibrary\.org|is\d+-ssl\.mzstatic\.com)\/)/.test(src)?src:webImg(src,W * SC);
+  if (alt !== src) { const p = loadImage1(alt).then(i => i || loadImage1(src)); return remember(imgCache,src,p,maxImages); }
+  const p = loadImage1(src); return remember(imgCache,src,p,maxImages);
 }
 function loadImage1(src) {
   // decode() — распаковка картинки в фоновом потоке, а не во время отрисовки кадра
-  const p = new Promise(res => { const i = new Image(); i.decoding = 'async'; if (/^https?:/.test(src)) i.crossOrigin = 'anonymous'; i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => res(i)); i.onerror = () => res(null); i.src = src; });
-  return p;
+  return new Promise(res => {
+    const i = new Image();
+    const finish = img => { clearTimeout(timeout); i.onload = i.onerror = null; res(img); };
+    // Two stalled remote hosts must not occupy the whole mobile upload queue.
+    const timeout = setTimeout(() => { finish(null); i.removeAttribute('src'); }, 5000);
+    i.decoding = 'async';
+    if (/^https?:/.test(src)) i.crossOrigin = 'anonymous';
+    i.onload = async () => { try { await i.decode?.(); } catch {} finish(i); };
+    i.onerror = () => finish(null);
+    i.src = src;
+  });
 }
 
 let _sm = null;
@@ -111,8 +129,6 @@ function ratingLabel(it) {
   const r = it.user?.rating?.overall; if (r != null) return { v: String(r).replace('.', ','), k: 'моя', mine: true };
   const R = it.meta?.ratings || {};
   if (R.kp || R.imdb) return { v: String(R.kp || R.imdb).replace('.', ','), k: R.kp ? 'КП' : 'IMDb' };
-  if (R.anilist) return { v: String(R.anilist).replace('.', ','), k: 'AniList' };
-  if (R.ol) return { v: String(R.ol).replace('.', ','), k: 'Читатели' };
   if (R.metacritic) return { v: String(R.metacritic), k: 'Metacritic' };
   if (R.steam?.pct) return { v: R.steam.pct + '%', k: 'Steam' };
   return null;
@@ -133,8 +149,8 @@ function drawRating(ctx, it) {
 
 export function posterCanvas(it) {
   const rl = ratingLabel(it);
-  const key = it.id + ':' + (it.images?.poster?.file || 'none') + ':' + (rl ? rl.v + rl.k : '');
-  if (cache.has(key)) return cache.get(key);
+  const key = it.id + ':' + posterSource(it) + ':' + (rl ? rl.v + rl.k : '');
+  if (cache.has(key)) return remember(cache,key,cache.get(key),maxPosters);
   const p = (async () => {
     const src = await loadImage(imgUrl(it.images?.poster));
     // Распаковка и уменьшение постера — в фоновом потоке браузера, а не в кадре
@@ -152,7 +168,7 @@ export function posterCanvas(it) {
     let bitmap = null; try { bitmap = await createImageBitmap(c, { imageOrientation: 'flipY' }); } catch {}
     return { canvas: c, bitmap, color, hasImage: !!src };
   })();
-  cache.set(key, p);
+  remember(cache,key,p,maxPosters);
   return p;
 }
 

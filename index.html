@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Орбита — медиатека</title>
-<meta name="description" content="Личная 3D-медиатека фильмов, сериалов и игр">
+<meta name="description" content="Личная 3D-медиатека">
 <meta name="theme-color" content="#060709">
-<link rel="manifest" href="./manifest.webmanifest">
+<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="./icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,6 +17,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./css/app.css">
+<link rel="stylesheet" href="./css/watch.css">
+<link rel="stylesheet" href="./css/media-series.css">
 </head>
 <body data-route="library" data-view="3d">
 <canvas id="stage" aria-label="3D-орбита коллекции"></canvas>
@@ -57,6 +59,7 @@
         <button id="btn-dice" class="btn icon" data-icon="dice" title="Рулетка вечера: случайное из планов (R)"><span>Что сегодня?</span></button>
       </div>
       <div class="chips" id="statuses" role="group" aria-label="Статус"></div>
+      <section id="resume-reading" aria-label="Последняя закладка" hidden></section>
     </div>
     <div id="hud" aria-live="polite"></div>
     <div class="dock"><div id="dots"></div><span id="pos"></span></div>

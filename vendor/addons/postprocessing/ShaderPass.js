@@ -1,7 +1,7 @@
 import {
 	ShaderMaterial,
 	UniformsUtils
-} from '../../three.module.js';
+} from '/vendor/three.module.js';
 import { Pass, FullScreenQuad } from './Pass.js';
 
 /**

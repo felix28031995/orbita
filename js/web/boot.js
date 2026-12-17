@@ -1,3 +1,4 @@
+import {privateShelf} from '../sections.js';
 // Веб-версия Орбиты: запускает «сервер» прямо в браузере и подменяет /api/* на локальные вызовы.
 // Коллекция хранится в IndexedDB этого браузера (на айфоне друга — у него на телефоне).
 window.ORBITA_WEB = true;
@@ -6,7 +7,7 @@ window.ORBITA_WEB = true;
 const idb = (() => {
   let dbp = null;
   const open = () => dbp ||= new Promise((res, rej) => {
-    const r = indexedDB.open('orbita', 1);
+    const r = indexedDB.open(privateShelf?'orbita-books':'orbita',1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
@@ -80,4 +81,6 @@ if (ios && !standalone && !localStorage.getItem('orbita.a2hs')) setTimeout(() =>
   el.innerHTML = '<p><b>Установите Орбиту как приложение.</b> Нажмите «Поделиться» внизу Safari, затем «На экран „Домой“».</p><button type="button" aria-label="Закрыть">✕</button>';
   el.querySelector('button').onclick = () => { localStorage.setItem('orbita.a2hs', '1'); el.remove(); };
   document.body.append(el);
+  // Не загораживаем кнопки надолго: подсказка сама уходит через 12 секунд и вернётся при следующем запуске.
+  setTimeout(() => el.remove(), 12000);
 }, 2500);

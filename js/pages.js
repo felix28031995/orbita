@@ -1,5 +1,10 @@
+import {topics as bookGenres} from './book-recs.js';
+import {choices,enabled,visible,active} from './sections.js';
+import {rateBook} from './book-rating.js';
+import { whereButton, previewOffers } from './watch.js';
+import { matchesMediaKind } from './media-kind.js';
 // Разделы: Архив завершённых, Рекомендации, Статистика, Настройки
-import { $, esc, debounce, title, origTitle, imgUrl, KIND, KIND_PL, STATUS, num, fmtDate, plural, hoursSpent, bus, toast, thumb, sfx, today, isAwaited, clamp, RARITY, RAR_COLOR, tierOfScore, SOUND_PACKS, SECTIONS, enabledSections, sectionOf } from './util.js';
+import { $, esc, debounce, title, origTitle, imgUrl, KIND, KIND_PL, STATUS, num, fmtDate, plural, hoursSpent, bus, toast, thumb, sfx, today, isAwaited, clamp, RARITY, RAR_COLOR, tierOfScore, SOUND_PACKS } from './util.js';
 const recTier = c => tierOfScore(c.rating == null ? null : c.source === 'steam' ? c.rating / 10 : c.rating);
 import { I, kindIcon } from './icons.js';
 import { S, API, patch, upsert, load } from './state.js';
@@ -9,7 +14,8 @@ import { rateDialog, confirmModal, burst, openModal } from './dialogs.js';
 /* ───────────── Архив ───────────── */
 const arch = { kind: 'all', sort: 'date' };
 export function renderArchive(root) {
-  let done = S.items.filter(i => i.status === 'done' && (arch.kind === 'all' || i.kind === arch.kind));
+  if(!enabled(arch.kind))arch.kind='all';
+  let done = S.items.filter(i => i.status === 'done' && matchesMediaKind(i, arch.kind));
   const all = S.items.filter(i => i.status === 'done');
   const rated = all.filter(i => i.user?.rating?.overall != null);
   const avg = rated.length ? rated.reduce((a, i) => a + i.user.rating.overall, 0) / rated.length : null;
@@ -33,7 +39,7 @@ export function renderArchive(root) {
       </div>
     </header>
     <div class="toolbar">
-      <div class="seg" data-g="kind">${[['all', 'Всё'], ['movie', 'Фильмы'], ['series', 'Сериалы'], ['game', 'Игры']].map(([k, v]) => `<button data-v="${k}" class="${arch.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+      <div class="seg" data-g="kind">${[['all','Всё'],...choices()].map(([k, v]) => `<button data-v="${k}" class="${arch.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
       <label class="sel">Сортировка<select data-g="sort"><option value="date" ${arch.sort === 'date' ? 'selected' : ''}>По дате завершения</option><option value="rating" ${arch.sort === 'rating' ? 'selected' : ''}>По моей оценке</option><option value="title" ${arch.sort === 'title' ? 'selected' : ''}>По названию</option></select></label>
     </div>
     ${!done.length ? `<div class="empty"><div class="empty-hole"></div><h2>Здесь пока пусто</h2><p>Перетащите карточку из коллекции в воронку «Горизонт событий» в правом нижнем углу — и произведение окажется здесь вместе с вашей оценкой.</p></div>` : ''}
@@ -54,7 +60,7 @@ export function renderArchive(root) {
   root.querySelectorAll('.a-card').forEach(card => {
     const it = S.items.find(x => x.id === card.dataset.id);
     card.querySelector('[data-open]').onclick = () => bus.emit('open', it.id);
-    card.querySelector('[data-rate]').onclick = () => rateDialog(it);
+    card.querySelector('[data-rate]').onclick = () => it.kind==='book'?rateBook(it):rateDialog(it);
     card.querySelector('[data-restore]').onclick = () => restore(it, card);
   });
 }
@@ -104,19 +110,20 @@ function bindR10(box, onPick) {
   btns.forEach((b, i) => { b.onmouseenter = () => paint(i + 1); b.onfocus = () => paint(i + 1); b.onclick = e => { e.stopPropagation(); paint(i + 1); onPick(i + 1, b); }; });
   box.onmouseleave = () => paint(+box.dataset.v || 0);
 }
-const toRate = () => S.items.filter(i => i.status !== 'dropped' && i.user?.rating?.overall == null && !isAwaited(i))
+const toRate = () => S.items.filter(i => i.kind!=='book'&& i.status !== 'dropped' && i.user?.rating?.overall == null && !isAwaited(i))
   .sort((a, b) => (b.status === 'done') - (a.status === 'done') || (b.status === 'progress') - (a.status === 'progress'));
 const seenWord = k => k === 'game' ? 'Прошёл' : 'Посмотрел';
 
 // «Оцените известное»: лента популярного и лучшего + поиск; оценка в один клик добавляет в завершённые
 function knownDialog() {
   return new Promise(resolve => {
-    const st = { kind: 'movie', sort: 'famous', page: 0, items: [], loading: false, more: true, q: '', rated: 0, skipped: new Set(JSON.parse(localStorage.getItem('orbita.knownSkip') || '[]')) };
+    const available=choices().filter(([k])=>k!=='book');
+    const st = { kind: available[0][0], sort: 'famous', page: 0, items: [], loading: false, more: true, q: '', rated: 0, skipped: new Set(JSON.parse(localStorage.getItem('orbita.knownSkip') || '[]')) };
     const m = openModal(`<div class="known">
       <div class="known-h"><div><span class="eyebrow">${I.spark} Быстрая оценка</span><h2>Что вы уже видели?</h2><p class="sub">Наведите на постер и нажмите оценку. «Не видел» просто убирает карточку.</p></div>
         <div class="known-count"><b>0</b><span>оценено</span></div></div>
       <div class="known-bar">
-        <div class="seg" data-kinds>${[['movie', 'Фильмы'], ['series', 'Сериалы'], ['game', 'Игры']].map(([k, v]) => `<button data-k="${k}" class="${k === 'movie' ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <div class="seg" data-kinds>${available.map(([k, v]) => `<button data-k="${k}" class="${k === st.kind ? 'on' : ''}">${v}</button>`).join('')}</div>
         <div class="seg" data-sorts><button data-s="famous" class="on">Культовое</button><button data-s="top">Сейчас популярно</button></div>
         <label class="known-q">${I.search || ''}<input type="search" placeholder="Найти по названию…" autocomplete="off"></label>
       </div>
@@ -142,7 +149,7 @@ function knownDialog() {
       if (st.loading) return; st.loading = true; more.disabled = true; more.textContent = 'Загружаю…';
       if (reset) { st.page = 0; grid.innerHTML = Array.from({ length: 12 }, () => '<div class="kc sk"></div>').join(''); }
       try {
-        if (st.q) { const r = await API.search(st.q, st.kind); append((r.results || []).map(x => ({ source: x.source, id: x.id, kind: x.kind, title: x.titleRu || x.title, year: x.year, poster: x.thumb, rating: x.source === 'steam' ? 'Steam' : 'IMDb' })).filter(x => x.poster), true); st.more = false; }
+        if (st.q) { const r = await API.search(st.q, st.kind); append((r.results || []).map(x => ({ source: x.source, id: x.id, kind: x.kind, title: x.titleRu || x.title, year: x.year, animation:x.animation, poster: x.thumb, rating: x.source === 'steam' ? 'Steam' : 'IMDb' })).filter(x => x.poster), true); st.more = false; }
         else { const r = await API.popular(st.kind, st.sort, st.page); append(r.items, reset); st.more = r.more; st.page++; if (st.items.length < 12 && st.more && st.page < 6) { st.loading = false; return load(); } }
       } catch (e) { toast(e.message, { kind: 'err' }); }
       st.loading = false; more.disabled = false; more.textContent = 'Показать ещё'; more.hidden = !st.more;
@@ -156,7 +163,7 @@ function knownDialog() {
         st.rated++; cnt.textContent = st.rated; cnt.parentElement.animate([{ transform: 'scale(1.25)' }, { transform: 'none' }], { duration: 400, easing: 'cubic-bezier(.2,1.6,.4,1)' });
         burst(btn, rHue(n)); sfx('ding');
         (async () => {
-          const r = await API.add({ source: c.source, id: c.id, kind: c.kind, status: 'done', hint: { title: c.title } });
+          const r = await API.add({ source: c.source, id: c.id, kind: c.kind, status: 'done', hint: { title: c.title, animation: c.animation } });
           upsert(r.item);
           await patch(r.item.id, { user: { rating: { overall: n, criteria: {}, at: new Date().toISOString() }, completedAt: new Date().toISOString() } });
         })().catch(e => { cardEl.classList.remove('rated'); cardEl.querySelector('.kc-ok')?.remove(); st.rated--; cnt.textContent = st.rated; toast('Не удалось сохранить: ' + e.message, { kind: 'err' }); });
@@ -171,81 +178,133 @@ function knownDialog() {
   });
 }
 
-// «Тест вкуса» — при первом запуске: что любите (типы, жанры, темы) + быстрые ответы по известным произведениям
-const TASTE_GENRES = ['Фантастика', 'Фэнтези', 'Ужасы', 'Триллер', 'Детектив', 'Драма', 'Комедия', 'Боевик', 'Приключения', 'Криминал', 'Мелодрама', 'Аниме', 'Мистика', 'Военный', 'RPG', 'Шутер', 'Открытый мир', 'Стратегия'];
-const TASTE_THEMES = ['Постапокалипсис', 'Киберпанк', 'Космос', 'Зомби', 'Путешествия во времени', 'Психологический триллер', 'Мрачная атмосфера', 'Средневековье', 'Супергерои', 'Детектив и расследование', 'Чёрный юмор и сатира', 'Самураи и ниндзя', 'Тёмное фэнтези', 'Магия', 'Антиутопия', 'Месть'];
-const TASTE_STYLE = ['Нелинейный сюжет', 'Неожиданные повороты', 'Философия', 'Психологизм', 'Неспешная подача', 'Динамичная подача', 'Антигерой', 'Трагедия', 'Ансамбль героев', 'Повседневность'];
-export function tasteTest() {
+// Начальная анкета не меняет настройки видимости, оценки и состав коллекции.
+const TASTE_GENRES = ['Фантастика', 'Фэнтези', 'Ужасы', 'Триллер', 'Детектив', 'Драма', 'Комедия', 'Боевик', 'Приключения', 'Криминал', 'Мелодрама', 'Мистика', 'Военный'];
+const GAME_GENRES = ['RPG', 'Шутер', 'Открытый мир', 'Стратегия'];
+const TASTE_THEMES = ['Постапокалипсис', 'Киберпанк', 'Космос', 'Зомби', 'Путешествия во времени', 'Психологический триллер', 'Мрачная атмосфера', 'Средневековье', 'Супергерои', 'Детектив и расследование', 'Чёрный юмор и сатира', 'Самураи и ниндзя'];
+const BOOK_THEMES = ['Магическая академия','Ведьмы','Магия','Расследование','Тайна','Ирония','Отношения','Дружба','Семья','Взросление','Интриги','Готика','Первое лицо','Несколько голосов'];
+export function tasteTest(initial='media') {
   return new Promise(resolve => {
-    const st = { kinds: new Set(enabledSections(S.settings)), genres: new Set(S.settings.tasteGenres || []), themes: new Set(S.settings.tasteThemes || []), deck: [], i: 0, answered: 0, rated: 0 };
-    const pools = {}; const fetchPool = k => pools[k] ||= API.popular(k, 'famous', 0).then(r => r.items || []).catch(() => []);
-    [...st.kinds].forEach(fetchPool); // грузим заранее, пока человек выбирает жанры
-    const chips = (list, set, name) => list.map(g => `<button type="button" class="tt-chip ${set.has(g) ? 'on' : ''}" data-${name}="${esc(g)}">${esc(g)}</button>`).join('');
+    const sections = choices(), saved = S.settings, savedKinds = saved.tasteKinds || [];
+    const selected = sections.map(([k])=>k).filter(k=>savedKinds.includes(k));
+    const st = {kinds:new Set(selected.length ? selected : sections.map(([k])=>k)), deck:[], i:0, answered:0, rated:0};
+    const hasMedia = () => [...st.kinds].some(k=>k!=='book');
+    const hasBooks = () => st.kinds.has('book');
+    const mediaEnabled = sections.some(([k])=>k!=='book');
+    const sets = {g:new Set(saved.tasteGenres), t:new Set(saved.tasteThemes),
+      bg:new Set(saved.bookTaste?.genres), bt:new Set(saved.bookTaste?.themes)};
+    const chips = (list,name) => list.map(g => `<button type="button" class="tt-chip${sets[name].has(g)?' on':''}" aria-pressed="${sets[name].has(g)}" data-${name}="${esc(g)}">${esc(g)}</button>`).join('');
     const m = openModal(`<div class="taste-test">
       <section class="tt-step on" data-step="1">
         <span class="eyebrow">${I.spark} Тест вкуса · 1 минута</span>
-        <h2>Что вам нравится?</h2>
-        <p class="sub">Сначала выберите, что вы любите: книги, игры, сериалы, фильмы, мульты или аниме. Это можно поменять в Настройках.</p>
-        <div class="tt-kinds">${SECTIONS.map(k => `<button type="button" class="tt-kind ${st.kinds.has(k) ? 'on' : ''}" data-kind="${k}">${kindIcon(k)}<span>${KIND_PL[k]}</span></button>`).join('')}</div>
-        <h3>Жанры</h3><div class="tt-chips">${chips(TASTE_GENRES, st.genres, 'g')}</div>
-        <h3>Миры и атмосфера</h3><div class="tt-chips">${chips(TASTE_THEMES, st.themes, 't')}</div>
-        <h3>Сюжет и подача</h3><div class="tt-chips">${chips(TASTE_STYLE, st.themes, 't')}</div>
+        <h2>${mediaEnabled?'Что вам нравится?':'Что любите читать?'}</h2>
+        <p class="sub">${mediaEnabled?'Отметьте интересы для подборок. Разделы коллекции не изменятся.':'Выберите любимые жанры, сюжеты и стиль рассказа.'}</p>
+        <div class="tt-kinds">${sections.map(([k,v])=>`<button type="button" class="tt-kind" data-kind="${k}">${kindIcon(k)}<span>${v}</span></button>`).join('')}</div>
+        <div class="seg tt-tabs"><button type="button" data-tab="media">Экран и игры</button><button type="button" data-tab="book">Для чтения</button></div>
+        ${mediaEnabled?`<div class="tt-fields" data-panel="media">
+          <h3>Жанры</h3><div class="tt-chips">${chips(TASTE_GENRES,'g')}${enabled('game')?chips(GAME_GENRES,'g'):''}</div>
+          <h3>Миры и атмосфера</h3><div class="tt-chips">${chips(TASTE_THEMES,'t')}</div>
+        </div>`:''}
+        ${enabled('book')?`<div class="tt-fields" data-panel="book">
+          <h3>Жанры книг</h3><div class="tt-chips">${chips(bookGenres,'bg')}</div>
+          <h3>Сюжет и повествование</h3><div class="tt-chips">${chips(BOOK_THEMES,'bt')}</div>
+        </div>`:''}
         <div class="tt-foot"><button type="button" class="btn ghost" data-skip-test>Пропустить</button><button type="button" class="btn primary" data-next>Дальше</button></div>
       </section>
       <section class="tt-step" data-step="2">
-        <div class="tt-top"><span class="eyebrow">Видели? Оцените</span><div class="tt-prog"><i></i></div><b class="tt-n"></b></div>
+        <div class="tt-top"><span class="eyebrow">Знакомо? Оцените</span><div class="tt-prog"><i></i></div><b class="tt-n"></b></div>
         <div class="tt-stage"></div>
         <div class="tt-foot"><button type="button" class="btn ghost" data-finish>Готово</button></div>
       </section>
-    </div>`, { cls: 'taste-modal', label: 'Тест вкуса', onClose: () => finish(false) });
-    const el = m.el;
-    let done = false;
-    async function finish(goRecs) {
-      if (done) return; done = true;
-      const r = await API.settings({ tasteDone: true, sections: SECTIONS.filter(k => st.kinds.has(k)), tasteKinds: [...st.kinds], tasteGenres: [...st.genres], tasteThemes: [...st.themes] }).catch(() => null);
-      if (r) S.settings = r.settings;
-      localStorage.setItem('orbita.tasteDone', '1');
-      recsState.data = null;
-      resolve(st);
-      if (goRecs) { m.close?.(); location.hash = '#recs'; }
+    </div>`, { cls:'taste-modal', label:'Тест вкуса', onClose:()=>finish(false) });
+    const el=m.el;
+    let done=false, tab=initial;
+    function pressed(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}
+    function sync(){
+      if(!hasBooks())tab='media';else if(!hasMedia())tab='book';
+      el.querySelector('.tt-tabs').hidden=!(hasBooks()&&hasMedia());
+      const selectedMedia=sections.filter(([k])=>k!=='book'&&st.kinds.has(k));
+      el.querySelector('[data-tab="media"]').textContent=selectedMedia.length===1?selectedMedia[0][1]:(st.kinds.has('game')?'Экран и игры':'Для просмотра');
+      el.querySelectorAll('[data-tab]').forEach(b=>pressed(b,b.dataset.tab===tab));
+      el.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==tab);
+      el.querySelectorAll('[data-kind]').forEach(b=>pressed(b,st.kinds.has(b.dataset.kind)));
+      el.querySelectorAll('[data-g]').forEach(b=>b.hidden=GAME_GENRES.includes(b.dataset.g)&&!st.kinds.has('game'));
+      el.querySelector('[data-next]').textContent=hasMedia()?'Дальше':'К подборке';
     }
-    el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { const k = b.dataset.kind; if (st.kinds.has(k) && st.kinds.size > 1) st.kinds.delete(k); else st.kinds.add(k); b.classList.toggle('on', st.kinds.has(k)); if (st.kinds.has(k)) fetchPool(k); sfx('tick'); });
-    el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const g = b.dataset.g; st.genres.has(g) ? st.genres.delete(g) : st.genres.add(g); b.classList.toggle('on', st.genres.has(g)); sfx('tick'); });
-    el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const t = b.dataset.t; st.themes.has(t) ? st.themes.delete(t) : st.themes.add(t); b.classList.toggle('on', st.themes.has(t)); sfx('tick'); });
-    el.querySelector('[data-skip-test]').onclick = () => { finish(false); m.close?.(); };
-    el.querySelector('[data-finish]').onclick = () => finish(true);
+    el.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;sync()});
+    el.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
+      const k=b.dataset.kind;
+      if(st.kinds.has(k)){if(st.kinds.size===1)return;st.kinds.delete(k);}
+      else{st.kinds.add(k);tab=k==='book'?'book':'media';}
+      sync();sfx('tick');
+    });
+    for(const [name,set] of Object.entries(sets))el.querySelectorAll('[data-'+name+']').forEach(b=>b.onclick=()=>{
+      const g=b.dataset[name];if(set.has(g))set.delete(g);else set.add(g);pressed(b,set.has(g));sfx('tick');
+    });
+    sync();
+    async function finish(save) {
+      if(done)return;
+      done=true;
+      const changes={tasteDone:true};
+      if(save){
+        changes.tasteKinds=[...savedKinds.filter(k=>!enabled(k)),...st.kinds];
+        if(hasMedia()){
+          changes.tasteGenres=[...sets.g].filter(g=>g!=='Аниме'&&(!GAME_GENRES.includes(g)||st.kinds.has('game')||!enabled('game')));
+          changes.tasteThemes=[...sets.t];
+        }
+        if(hasBooks())changes.bookTaste={genres:[...sets.bg],themes:[...sets.bt]};
+      }
+      try {
+        if(save||!saved.tasteDone)S.settings=(await API.settings(changes)).settings;
+      } catch {
+        toast('Не удалось сохранить тест. Попробуйте ещё раз.',{kind:'err'});
+        if(save&&el.classList.contains('in')){done=false;return;}
+        resolve(false);return;
+      }
+      recsState.data=null;
+      resolve(save);
+      if(save){m.close();bus.emit('taste-saved',tab);}
+    }
+    el.querySelector('[data-skip-test]').onclick=()=>m.close();
+    el.querySelector('[data-finish]').onclick=()=>finish(true);
     const stage = el.querySelector('.tt-stage'), prog = el.querySelector('.tt-prog i'), num = el.querySelector('.tt-n');
     el.querySelector('[data-next]').onclick = async () => {
+      if(!hasMedia()) return finish(true);
       el.querySelector('[data-step="1"]').classList.remove('on'); el.querySelector('[data-step="2"]').classList.add('on');
+      el.querySelector('.m-box').scrollTop=0;
       stage.innerHTML = '<div class="tt-card sk"></div>';
-      const lists = await Promise.all([...st.kinds].map(fetchPool));
+      const lists = await Promise.all([...st.kinds].filter(k=>k!=='book').map(k=>API.popular(k,'famous',0).then(r=>r.items||[]).catch(()=>[])));
+      if(done||!el.isConnected)return;
+
       // Перемешиваем типы по очереди, берём самое известное
-      const owned = c => S.items.some(i => (c.source === 'imdb' && i.ids?.imdb === c.id) || (c.source === 'steam' && i.ids?.steam === c.id) || (c.source === 'anilist' && String(i.ids?.anilist) === c.id) || (c.source === 'ol' && i.ids?.ol === c.id));
+      const owned = c => S.items.some(i => (c.source === 'imdb' && i.ids?.imdb === c.id) || (c.source === 'steam' && i.ids?.steam === c.id));
       const per = Math.ceil(18 / lists.length);
-      const src = lists.map(l => l.filter(c => c.poster && !owned(c)).slice(0, per + 6));
+      const used=new Set();
+      const src = lists.map(l => l.filter(c=>c.poster&&!owned(c)).slice(0,per+6).filter(c => {const key=c.source+':'+c.id;if(used.has(key))return false;used.add(key);return true;}));
       for (let r = 0; st.deck.length < 18 && src.some(l => l[r]); r++) for (const l of src) if (l[r] && st.deck.length < 18) st.deck.push(l[r]);
       if (!st.deck.length) { stage.innerHTML = '<p class="muted">Не удалось загрузить список — проверьте интернет. Подборка всё равно учтёт выбранные жанры.</p>'; return; }
       show();
     };
     function show() {
+      if(done||!el.isConnected)return;
       const c = st.deck[st.i];
       prog.style.width = (st.i / st.deck.length * 100) + '%'; num.textContent = `${Math.min(st.i + 1, st.deck.length)} / ${st.deck.length}`;
       if (!c) { stage.innerHTML = `<div class="tt-end"><h2>Готово!</h2><p class="sub">Оценено: ${st.rated}. Собираю подборку под ваш вкус…</p></div>`; setTimeout(() => finish(true), 900); return; }
-      const seen = c.kind === 'game' ? 'Играли' : c.kind === 'book' ? 'Читали' : 'Смотрели';
+      const seen = c.kind === 'game' ? 'Играли' : 'Смотрели';
       stage.innerHTML = `<article class="tt-card">
         <div class="tt-poster"><img src="${esc(thumb(c.poster))}" alt="" referrerpolicy="no-referrer"></div>
-        <div class="tt-info"><small>${esc(KIND[c.kind] || '')}${c.year ? ' · ' + c.year : ''}</small><h3>${esc(c.title)}</h3>
+        <div class="tt-info"><small>${esc(c.animation==='anime'?'Аниме':c.animation==='cartoon'?'Мультфильм':KIND[c.kind] || '')}${c.year ? ' · ' + c.year : ''}</small><h3>${esc(c.title)}</h3>
           <p class="tt-q">${seen}? Поставьте оценку:</p>${stars10('tt-r')}
-          <div class="tt-acts"><button type="button" class="btn sm" data-want>${I.plus || ''}<span>Хочу</span></button><button type="button" class="btn sm ghost" data-unseen>Не ${c.kind === 'game' ? 'играл' : c.kind === 'book' ? 'читал' : 'видел'}</button><button type="button" class="btn sm ghost" data-nope>Не моё</button></div></div>
+          <div class="tt-acts"><button type="button" class="btn sm" data-want>${I.plus || ''}<span>Хочу</span></button><button type="button" class="btn sm ghost" data-unseen>Не ${c.kind === 'game' ? 'играл' : 'видел'}</button><button type="button" class="btn sm ghost" data-nope>Не моё</button></div></div>
       </article>`;
       const card = stage.querySelector('.tt-card');
       card.querySelector('img').onerror = () => next(card, 0);
       bindR10(card.querySelector('.r10'), (n, btn) => {
         burst(btn, rHue(n)); sfx('ding'); st.rated++;
-        (async () => { const r = await API.add({ source: c.source, id: c.id, kind: c.kind, status: 'done', hint: { title: c.title } }); upsert(r.item); await patch(r.item.id, { user: { rating: { overall: n, criteria: {}, at: new Date().toISOString() }, completedAt: new Date().toISOString() } }); })().catch(() => {});
+        (async () => { const r = await API.add({ source: c.source, id: c.id, kind: c.kind, status: 'done', hint: { title: c.title, animation: c.animation } }); upsert(r.item); await patch(r.item.id, { user: { rating: { overall: n, criteria: {}, at: new Date().toISOString() }, completedAt: new Date().toISOString() } }); })().catch(() => {});
         next(card, 1);
       });
-      card.querySelector('[data-want]').onclick = () => { API.add({ source: c.source, id: c.id, kind: c.kind, status: 'planned', hint: { title: c.title } }).then(r => r.item && upsert(r.item)).catch(() => {}); toast('Добавлено в планы'); next(card, 1); };
+      card.querySelector('[data-want]').onclick = () => { API.add({ source: c.source, id: c.id, kind: c.kind, status: 'planned', hint: { title: c.title, animation: c.animation } }).then(r => r.item && upsert(r.item)).catch(() => {}); toast('Добавлено в планы'); next(card, 1); };
       card.querySelector('[data-unseen]').onclick = () => next(card, -1);
       card.querySelector('[data-nope]').onclick = () => { API.hideRec(c.source + ':' + c.id).catch(() => {}); next(card, -1); };
     }
@@ -270,7 +329,8 @@ export async function renderRecs(root, { refresh = false } = {}) {
   };
   const draw = ({ flip = false } = {}) => {
     const d = recsState.data;
-    let list = (d?.list || []).filter(c => recsState.kind === 'all' || sectionOf(c) === recsState.kind);
+    if(!enabled(recsState.kind))recsState.kind='all';
+    let list = (d?.list || []).filter(c=>{const it={kind:c.kind,meta:c};return visible(it)&&matchesMediaKind(it,recsState.kind)});
     if (recsState.mood !== 'any') list = list.map(c => ({ c, m: moodScore(c, recsState.mood) })).filter(x => x.m > 0.5).sort((a, b) => (b.m * 0.35 + b.c.match / 100) - (a.m * 0.35 + a.c.match / 100)).map(x => x.c);
     // FLIP: запоминаем старые позиции карточек и ширины полос вкуса
     const oldPos = new Map(), oldBars = new Map();
@@ -287,7 +347,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
         ${d.profile.topThemes?.length ? `<div class="taste-th"><small class="muted">Сеттинг и сюжет:</small> ${d.profile.topThemes.slice(0, 7).map(t => `<span class="th">${esc(t.t)}</span>`).join('')}</div>` : ''}
         ${d.profile.avoid.length ? `<p class="muted">Обычно не заходит: ${esc(d.profile.avoid.join(', '))}</p>` : ''}</div>` : ''}
       </header>
-      <div class="known-cta"><div><b>Оцените то, что смотрели и проходили раньше</b><span>Популярные фильмы, сериалы и игры одной лентой: клик по цифре — и это в «Завершённых» и в вашем вкусе.</span></div><div class="known-btns"><button class="btn" data-taste>Тест вкуса</button><button class="btn primary" data-known>${I.spark}<span>Оценить известное</span></button></div></div>
+      <div class="known-cta"><div><b>Оцените то, что смотрели и проходили раньше</b><span>Подборка из ваших разделов: клик по цифре — и это в «Завершённых» и в вашем вкусе.</span></div><div class="known-btns"><button class="btn" data-taste>Тест вкуса</button><button class="btn primary" data-known>${I.spark}<span>Оценить известное</span></button></div></div>
       ${pending.length ? `<section class="qrate">
         <div class="qrate-h"><h2>Оцените — и подборка станет точнее</h2><span class="muted">${pending.length} без оценки · клик по цифре сразу засчитывает «${seenWord('movie').toLowerCase()} / ${seenWord('game').toLowerCase()}»</span></div>
         <div class="qrate-row">${pending.slice(0, 14).map((it, i) => `<article class="qr" data-id="${it.id}" style="--i:${i}">
@@ -298,7 +358,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
         </article>`).join('')}</div>
       </section>` : ''}
       <div class="toolbar">
-        <div class="seg">${[['all', 'Всё'], ...enabledSections(S.settings).map(k => [k, KIND_PL[k]])].map(([k, v]) => `<button data-k="${k}" class="${recsState.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <div class="seg">${[['all','Всё'],...choices().filter(([k])=>k!=='book')].map(([k, v]) => `<button data-k="${k}" class="${recsState.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
         <div class="seg mood" title="Под настроение">${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" class="${recsState.mood === k ? 'on' : ''}">${v.label}</button>`).join('')}</div>
         <button class="btn sm" data-refresh>${I.refresh}<span>Подобрать заново</span></button>
         ${d?.at ? `<small class="muted">Обновлено ${fmtDate(d.at)}</small>` : ''}
@@ -317,7 +377,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
             <ul class="why">${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
             ${c.similar?.length ? `<p class="sim">Похоже на ваши ${c.similar.map(x => `<b>«${esc(x.title)}»</b>${x.rating != null ? ` <span class="sr">${String(x.rating).replace('.', ',')}/10</span>` : x.fav ? ' <span class="sr">★</span>' : ''}`).join(' и ')} — общее: ${esc([...new Set(c.similar.flatMap(x => x.shared))].slice(0, 4).join(', ').toLowerCase())}.</p>` : ''}
           </div>
-          <div class="rec-a"><button class="btn sm primary" data-add>${I.plus}<span>В планы</span></button><button class="btn sm" data-seen>${seenWord(c.kind)}</button><button class="btn sm ghost" data-hide>Не интересно</button></div>
+          <div class="rec-a">${whereButton(c,'btn sm')}<button class="btn sm primary" data-add>${I.plus}<span>В планы</span></button><button class="btn sm" data-seen>${seenWord(c.kind)}</button><button class="btn sm ghost" data-hide>Не интересно</button></div>
           <div class="rec-rate" hidden><span>Ваша оценка:</span>${stars10('sm')}<button class="btn xs ghost" data-norate>Без оценки</button></div>
         </div></article>`).join('')}</div>${!list.length ? '<div class="empty"><h2>Пока нечего предложить</h2><p>Оцените несколько произведений или добавьте больше в коллекцию.</p></div>' : ''}` : ''}`;
 
@@ -336,7 +396,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
     root.querySelectorAll('.seg [data-mood]').forEach(b => b.onclick = () => { recsState.mood = b.dataset.mood; localStorage.setItem('orbita.mood', recsState.mood); draw(); });
     root.querySelector('[data-refresh]').onclick = () => renderRecs(root, { refresh: true });
     root.querySelector('[data-known]').onclick = async () => { const n = await knownDialog(); if (n) scheduleRefresh(); };
-    root.querySelector('[data-taste]').onclick = async () => { await tasteTest(); recsState.data = null; renderRecs(root); };
+    root.querySelector('[data-taste]').onclick = () => tasteTest();
 
     // Быстрая оценка своей коллекции
     root.querySelectorAll('.qr[data-id]').forEach(card => {
@@ -366,10 +426,11 @@ export async function renderRecs(root, { refresh = false } = {}) {
       const key = card.dataset.key; const ci = key.indexOf(':'); const source = key.slice(0, ci), id = key.slice(ci + 1);
       const c = recsState.data.list.find(x => x.source === source && x.id === id);
       const fly = () => { recsState.data.list = recsState.data.list.filter(x => x !== c); setTimeout(() => { card.style.transition = 'opacity .4s, transform .4s'; card.style.opacity = 0; card.style.transform = 'scale(.9)'; }, 600); };
+      card.querySelector('[data-where]')?.addEventListener('click',()=>previewOffers(c));
       card.querySelector('[data-add]').onclick = async (e) => {
         const btn = e.currentTarget; btn.disabled = true; btn.querySelector('span').textContent = 'Добавляю…';
         try {
-          const r = await API.add({ source, id, kind: c.kind, status: 'planned', hint: { title: c.title } });
+          const r = await API.add({ source, id, kind: c.kind, status: 'planned', hint: { title: c.title, animation: c.animation } });
           upsert(r.item); burst(btn, 30); sfx('ding');
           btn.querySelector('span').textContent = 'Добавлено'; card.classList.add('added'); fly(); scheduleRefresh();
         } catch (er) { toast(er.message, { kind: 'err' }); btn.disabled = false; btn.querySelector('span').textContent = 'В планы'; }
@@ -382,7 +443,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
         rr.innerHTML = `<span class="seen-ok">${I.check} В коллекции${n ? ` · <b style="--h:${rHue(n)}">${n}/10</b>` : ''}</span>`;
         card.classList.add('added'); fly();
         (async () => {
-          const r = await API.add({ source, id, kind: c.kind, status: 'done', hint: { title: c.title } });
+          const r = await API.add({ source, id, kind: c.kind, status: 'done', hint: { title: c.title, animation: c.animation } });
           upsert(r.item);
           if (n) await patch(r.item.id, { user: { rating: { overall: n, criteria: {}, at: new Date().toISOString() }, completedAt: new Date().toISOString() } });
           scheduleRefresh();
@@ -439,9 +500,9 @@ export function renderStats(root) {
   // Завершения по месяцам (12)
   const months = [];
   const now = new Date();
-  for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; months.push({ k, label: d.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', ''), movie: 0, series: 0, game: 0 }); }
+  for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; months.push({ k, label: d.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', ''), movie: 0, series: 0, game: 0, book:0 }); }
   for (const it of done) { const k = (it.user?.completedAt || it.updatedAt).slice(0, 7); const m = months.find(x => x.k === k); if (m) m[it.kind]++; }
-  const mMax = Math.max(1, ...months.map(m => m.movie + m.series + m.game));
+  const mMax = Math.max(1, ...months.map(m => m.movie + m.series + m.game + m.book));
   // Средние оценки по критериям
   const critKeys = { plot: 'Сюжет', characters: 'Персонажи', atmosphere: 'Атмосфера', visual: 'Визуал', surprise: 'Неожиданность', gameplay: 'Геймплей', variety: 'Механики', staging: 'Постановка', difficulty: 'Сложность' };
   const critAvg = Object.entries(critKeys).map(([k, v]) => ({ k: v, v: avg(rated.map(i => i.user.rating.criteria?.[k]).filter(x => x != null)) })).filter(x => x.v != null);
@@ -455,7 +516,7 @@ export function renderStats(root) {
     <div class="st-ring"><svg viewBox="0 0 160 160"><circle cx="80" cy="80" r="70"/>${planPct > 0 ? `<circle class="v" cx="80" cy="80" r="70" style="--len:${C * planPct}px;--c:${C}px"/>` : ""}</svg>
       <div><b data-count="${Math.round(planPct * 100)}">0</b><span>% плана выполнено</span></div></div>
     <div class="tiles">
-      ${tile('В коллекции', items.length, `${by('movie').length} фильм. · ${by('series').length} сер. · ${by('game').length} игр`)}
+      ${tile('В коллекции', items.length, `${by('movie').length} фильм. · ${by('series').length} сер. · ${by('game').length} игр · ${by('book').length} книг`)}
       ${tile('Завершено', done.length, `${done.filter(i => i.kind === 'movie').length} · ${done.filter(i => i.kind === 'series').length} · ${done.filter(i => i.kind === 'game').length}`)}
       ${tile('Часов просмотра', Math.round(hScreen), 'фильмы и серии')}
       ${tile('Часов в играх', Math.round(hGame), 'по вашим данным и HowLongToBeat')}
@@ -465,7 +526,7 @@ export function renderStats(root) {
   </section>
   <div class="st-grid">
     <section class="panel"><h2>Средняя оценка по видам</h2>
-      <div class="bars">${['movie', 'series', 'game', 'anime', 'book'].filter(k => k !== 'anime' && k !== 'book' || S.items.some(i => i.kind === k)).map(k => { const a = avg(rated.filter(i => i.kind === k).map(i => i.user.rating.overall)); return `<div class="bar k-${k}" title="${KIND_PL[k]}: ${a != null ? num(a) : 'нет оценок'}"><span>${KIND_PL[k]}</span><i><u style="--w:${(a || 0) * 10}%"></u></i><b>${a != null ? num(a) : '—'}</b></div>`; }).join('')}</div></section>
+      <div class="bars">${['movie', 'series', 'game', 'book'].filter(enabled).map(k => { const a = avg(rated.filter(i => i.kind === k).map(i => i.user.rating.overall)); return `<div class="bar k-${k}" title="${KIND_PL[k]}: ${a != null ? num(a) : 'нет оценок'}"><span>${KIND_PL[k]}</span><i><u style="--w:${(a || 0) * 10}%"></u></i><b>${a != null ? num(a) : '—'}</b></div>`; }).join('')}</div></section>
     <section class="panel"><h2>Статусы</h2>
       <div class="stack">${status.filter(s => s.n).map(s => `<i class="s-${s.s}" style="flex:${s.n}" title="${STATUS[s.s]}: ${s.n}"></i>`).join('') || '<i style="flex:1"></i>'}</div>
       <ul class="legend">${status.map(s => `<li class="s-${s.s}"><i></i>${STATUS[s.s]} <b>${s.n}</b></li>`).join('')}</ul></section>
@@ -477,8 +538,8 @@ export function renderStats(root) {
       <div class="heat" style="--w:${Math.ceil(cells.length / 7)}">${cells.map(c => `<i title="${fmtDate(c.k)}: ${c.n} ${plural(c.n, 'действие', 'действия', 'действий')}" style="--a:${c.n ? 0.25 + 0.75 * c.n / aMax : 0}"></i>`).join('')}</div>
       <div class="heat-l"><span>меньше</span><i style="--a:0"></i><i style="--a:.35"></i><i style="--a:.65"></i><i style="--a:1"></i><span>больше</span></div></section>
     <section class="panel wide"><h2>Завершено по месяцам</h2>
-      <div class="months">${months.map(m => `<div class="mcol" title="${m.label}: фильмов ${m.movie}, сериалов ${m.series}, игр ${m.game}"><div class="mstack">${['game', 'series', 'movie'].map(k => m[k] ? `<i class="k-${k}" style="height:${m[k] / mMax * 100}%"></i>` : '').join('')}</div><span>${m.label}</span></div>`).join('')}</div>
-      <ul class="legend kinds"><li class="k-movie"><i></i>Фильмы</li><li class="k-series"><i></i>Сериалы</li><li class="k-game"><i></i>Игры</li></ul></section>
+      <div class="months">${months.map(m => `<div class="mcol" title="${m.label}: фильмов ${m.movie}, сериалов ${m.series}, игр ${m.game}, книг ${m.book}"><div class="mstack">${['game', 'series', 'movie', 'book'].map(k => m[k] ? `<i class="k-${k}" style="height:${m[k] / mMax * 100}%"></i>` : '').join('')}</div><span>${m.label}</span></div>`).join('')}</div>
+      <ul class="legend kinds"><li class="k-movie"><i></i>Фильмы</li><li class="k-series"><i></i>Сериалы</li><li class="k-game"><i></i>Игры</li><li class="k-book"><i></i>Книги</li></ul></section>
     ${critAvg.length ? `<section class="panel wide"><h2>Что вы цените</h2><p class="muted small">Средние баллы по подробным критериям</p><div class="bars">${critAvg.map(c => `<div class="bar"><span>${c.k}</span><i><u style="--w:${c.v * 10}%"></u></i><b>${num(c.v)}</b></div>`).join('')}</div></section>` : ''}
   </div>`;
   // Анимация счётчиков
@@ -502,10 +563,6 @@ export async function renderSettings(root) {
   <header class="page-h"><div><span class="eyebrow">${I.gear} Настройки</span><h1>Данные и источники</h1>
     <p class="sub">Всё сохраняется автоматически на вашем компьютере. Папка с данными живёт отдельно от приложения, поэтому обновления её не трогают.</p></div></header>
   <div class="set-grid">
-    <section class="panel"><h2>Разделы</h2>
-      <p class="muted">Что показывать в коллекции, поиске и подборе. Выключенное прячется, но ничего не удаляется.</p>
-      <div class="tt-kinds sec-kinds">${SECTIONS.map(k => `<button type="button" class="tt-kind ${enabledSections(s).includes(k) ? 'on' : ''}" data-sec="${k}">${kindIcon(k)}<span>${KIND_PL[k]}</span></button>`).join('')}</div>
-    </section>
     <section class="panel"><h2>Источники</h2>
       <p class="muted">Без ключей работают IMDb, Cinemeta, Wikidata, Википедия, TVMaze, Steam и HowLongToBeat. Ключи добавляют русские описания и кадры из TMDB, рейтинг Кинопоиска и данные RAWG.</p>
       <form class="keys">
@@ -544,12 +601,6 @@ export async function renderSettings(root) {
   </div>`;
   const form = root.querySelector('form.keys');
   form.onsubmit = async e => { e.preventDefault(); const fd = new FormData(form); const r = await API.settings(Object.fromEntries(fd)); S.settings = r.settings; toast('Ключи сохранены. Обновите данные, чтобы подтянуть новые источники.', { action: 'Обновить всё', onAction: () => API.refreshAll() }); };
-  root.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => {
-    const cur = new Set(enabledSections(S.settings)); const k = b.dataset.sec;
-    if (cur.has(k)) { if (cur.size === 1) return toast('Нужен хотя бы один раздел'); cur.delete(k); } else cur.add(k);
-    b.classList.toggle('on', cur.has(k)); sfx('tick');
-    API.settings({ sections: SECTIONS.filter(x => cur.has(x)) }).then(r => { S.settings = r.settings; recsState.data = null; if (!enabledSections(S.settings).includes(S.filter.kind)) S.filter.kind = 'all'; bus.emit('items'); });
-  });
   root.querySelector('[data-refresh-all]').onclick = async () => { await API.refreshAll(); toast('Обновляю данные в фоне — это займёт пару минут'); };
   root.querySelector('[name=autoRefresh]').onchange = e => API.settings({ autoRefresh: e.target.checked }).then(r => S.settings = r.settings);
   const demo = () => { sfx('tick', { force: true }); setTimeout(() => sfx('tick', { force: true }), 110); setTimeout(() => sfx('tick', { force: true }), 220); setTimeout(() => sfx('seat', { force: true }), 400); };
@@ -585,7 +636,7 @@ export async function renderSettings(root) {
     try { const r = await API.lanSet({ enabled: e.target.checked }); S.settings.lanAccess = r.enabled; lanRender(r); if (r.restarting) setTimeout(() => lanLoad(), 1500); }
     catch (er) { e.target.checked = !e.target.checked; toast(er.message, { kind: 'err' }); }
   };
-  lanLoad();
+  if(window.ORBITA_WEB){root.querySelector('.lan').hidden=true;root.querySelector('header .sub').textContent='Коллекция хранится в этом браузере на этом устройстве. Перед очисткой данных сделайте экспорт.';} else lanLoad();
   root.querySelector('[data-backup]').onclick = async () => { const r = await API.backupNow(); toast('Копия создана: ' + r.name); listBackups(); };
   root.querySelector('[data-import]').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;

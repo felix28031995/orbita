@@ -1,10 +1,14 @@
+import {volumeOf,lookupSeries} from './book-series.js';
+import {visible} from './sections.js';
+import {initialView} from './render-budget.js';
+import {rankBook} from './book-match.js';
 // Клиентское состояние, API и синхронизация с сервером
-import { bus, sectionOf, isAwaited, title, toast } from './util.js';
+import { bus, isAwaited, title, toast } from './util.js';
 
 export const S = {
-  items: [], settings: {}, activity: [], version: '', dataDir: '',
+  allItems: [], get items(){return this.allItems.filter(visible)},set items(rows){this.allItems=rows}, settings: {}, activity: [], version: '', dataDir: '',
   filter: { kind: 'all', status: 'active', q: '', sort: 'added', genre: '' },
-  view: ((v) => (v === 'cosmos' ? '3d' : v))(localStorage.getItem('orbita.view')) || '3d',
+  view: initialView(),
   online: true,
 };
 
@@ -40,14 +44,14 @@ export const API = {
 export async function load() {
   const st = await API.state();
   Object.assign(S, { items: st.items, settings: st.settings, activity: st.activity, version: st.version, dataDir: st.dataDir, seeding: st.seeding });
-  window.__S = S; window.__sound = !!S.settings.sound; window.__vol = (S.settings.soundVol ?? 70) / 100; window.__pack = S.settings.soundPack || 'classic';
+  window.__sound = !!S.settings.sound; window.__vol = (S.settings.soundVol ?? 70) / 100; window.__pack = S.settings.soundPack || 'classic';
   bus.emit('items');
   return st;
 }
 
 export function upsert(item) {
-  const i = S.items.findIndex(x => x.id === item.id);
-  if (i >= 0) S.items[i] = item; else S.items.push(item);
+  const i = S.allItems.findIndex(x => x.id === item.id);
+  if (i >= 0) S.allItems[i] = item; else S.allItems.push(item);
   bus.emit('items', { changed: item.id });
 }
 
@@ -69,7 +73,7 @@ export function connectEvents() {
   const open = () => {
     es = new EventSource('/api/events');
     es.addEventListener('item', e => { upsert(JSON.parse(e.data)); });
-    es.addEventListener('removed', e => { const { id } = JSON.parse(e.data); S.items = S.items.filter(i => i.id !== id); bus.emit('items'); });
+    es.addEventListener('removed', e => { const { id } = JSON.parse(e.data); S.items = S.allItems.filter(i => i.id !== id); bus.emit('items'); });
     es.addEventListener('reload', () => load());
     es.addEventListener('seed', e => bus.emit('seed', JSON.parse(e.data)));
     es.addEventListener('refreshed', e => { const d = JSON.parse(e.data); toast(`Данные обновлены: ${d.count}`); });
@@ -80,10 +84,12 @@ export function connectEvents() {
 }
 
 // Фильтрация и сортировка
+import { matchesMediaKind, animationKind } from './media-kind.js';
+
 export function filtered(f = S.filter) {
   const q = f.q.trim().toLowerCase();
   let list = S.items.filter(it => {
-    if (f.kind !== 'all' && sectionOf(it) !== f.kind) return false;
+    if (!matchesMediaKind(it, f.kind)) return false;
     switch (f.status) {
       case 'active': if (it.status === 'done') return false; break;
       case 'all': break;
@@ -93,8 +99,9 @@ export function filtered(f = S.filter) {
     }
     if (f.genre && !(it.meta?.genres || []).includes(f.genre)) return false;
     if (q) {
-      const hay = [it.meta?.titleRu, it.meta?.titleOrig, ...(it.meta?.genres || []), ...(it.meta?.directors || []), ...(it.meta?.developers || []), ...(it.meta?.cast || []), it.meta?.year, it.user?.notes].join(' ').toLowerCase();
-      if (!q.split(/\s+/).every(w => hay.includes(w))) return false;
+      const series=lookupSeries(volumeOf(it)?.seriesId);
+      const hay = [it.meta?.titleRu, it.meta?.titleOrig, series?.title, series?.catalogName, it.meta?.author, ...(it.meta?.genres || []), ...(it.meta?.directors || []), ...(it.meta?.developers || []), ...(it.meta?.cast || []), it.meta?.year, it.user?.notes].join(' ').toLowerCase();
+      if (!q.split(/\s+/).every(w => hay.includes(w)) && !(it.kind==="book"&&Number.isFinite(rankBook({title:title(it),author:it.meta?.author},q)))) return false;
     }
     return true;
   });
@@ -113,12 +120,14 @@ export function filtered(f = S.filter) {
 }
 
 export function counts() {
-  const c = { all: 0, movie: 0, series: 0, game: 0, anime: 0, book: 0, cartoon: 0, planned: 0, progress: 0, done: 0, dropped: 0, favorite: 0, awaited: 0, active: 0 };
+  const c = { all: 0, movie: 0, series: 0, book: 0, game: 0, cartoon: 0, anime: 0, planned: 0, progress: 0, done: 0, dropped: 0, favorite: 0, awaited: 0, active: 0 };
   for (const it of S.items) {
-    if (S.filter.kind === 'all' || sectionOf(it) === S.filter.kind) {
+    if (matchesMediaKind(it, S.filter.kind)) {
       c[it.status]++; if (it.favorite) c.favorite++; if (isAwaited(it)) c.awaited++; if (it.status !== 'done') c.active++; c.all++;
     }
-    c[sectionOf(it)]++;
+    c[it.kind]++;
+    const animation = animationKind(it);
+    if (animation) c[animation]++;
   }
   c.total = S.items.length;
   return c;

@@ -7,15 +7,10 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export const KIND = { movie: 'Фильм', series: 'Сериал', game: 'Игра', anime: 'Аниме', book: 'Книга', cartoon: 'Мультфильм' };
-export const KIND_PL = { movie: 'Фильмы', series: 'Сериалы', game: 'Игры', anime: 'Аниме', book: 'Книги', cartoon: 'Мульты' };
-// Разделы: мульты — это фильмы и сериалы с жанром «Анимация» (не аниме)
-export const SECTIONS = ['movie', 'series', 'cartoon', 'anime', 'game', 'book'];
-export const isCartoon = it => (it.kind === 'movie' || it.kind === 'series') && (it.meta?.genres || it.genres || []).includes('Анимация') && !(it.meta?.genres || it.genres || []).includes('Аниме');
-export const sectionOf = it => isCartoon(it) ? 'cartoon' : it.kind;
-export const enabledSections = s => { const k = (s || window.__S?.settings || {}).sections; return Array.isArray(k) && k.length ? k : SECTIONS; };
+export const KIND = { movie: 'Фильм', series: 'Сериал', game: 'Игра', book: 'Книга' };
+export const KIND_PL = { movie: 'Фильмы', series: 'Сериалы', game: 'Игры', book: 'Книги' };
 export const STATUS = { planned: 'В планах', progress: 'В процессе', done: 'Завершено', dropped: 'Заброшено' };
-export const STATUS_VERB = { movie: { done: 'Просмотрено', progress: 'Смотрю' }, series: { done: 'Досмотрено', progress: 'Смотрю' }, game: { done: 'Пройдено', progress: 'Играю' }, anime: { done: 'Досмотрено', progress: 'Смотрю' }, book: { done: 'Прочитано', progress: 'Читаю' } };
+export const STATUS_VERB = { movie: { done: 'Просмотрено', progress: 'Смотрю' }, series: { done: 'Досмотрено', progress: 'Смотрю' }, game: { done: 'Пройдено', progress: 'Играю' }, book: { done: 'Прочитано', progress: 'Читаю' } };
 export const statusLabel = (it) => (STATUS_VERB[it.kind]?.[it.status]) || STATUS[it.status];
 
 export const title = it => it?.meta?.titleRu || it?.meta?.titleOrig || 'Без названия';
@@ -23,6 +18,7 @@ export const origTitle = it => (it?.meta?.titleRu && it?.meta?.titleOrig && it.m
 export const imgUrl = im => im?.file ? '/img/' + im.file : (im?.url || null);
 // Веб-версия: внешние картинки идут через бесплатный CDN-ресайзер wsrv.nl — он отдаёт CORS (нужно для 3D-текстур)
 // и уменьшает картинку под экран (быстрее грузится и меньше памяти на айфоне)
+export const posterSource = it => imgUrl(it.images?.poster) || "";
 export const webImg = (u, w = 640) => (window.ORBITA_WEB && /^https?:\/\//.test(u || '') && !/\/\/wsrv\.nl\//.test(u)) ? 'https://wsrv.nl/?url=' + encodeURIComponent(u) + '&w=' + w + '&we&output=jpg&q=85' : u;
 export const thumb = u => u ? (window.ORBITA_WEB ? webImg(u, 360) : '/api/thumb?u=' + encodeURIComponent(u)) : '';
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -72,10 +68,13 @@ export function releaseCountdown(it) {
   return `${what} через ${d} ${plural(d, 'день', 'дня', 'дней')}`;
 }
 
+import { screen, watchState, watchedHours } from './watch-model.js';
 // Подсчёт прогресса
+import {localPercent} from './reader/storage.js';
 export function progressOf(it) {
   if (it.status === 'done') return 1;
-  if (it.kind === 'series') { const total = it.meta?.episodeList?.length || it.meta?.episodes || 0; return total ? Math.min(1, (it.user?.watched?.length || 0) / total) : 0; }
+  if (it.kind === 'book' && localPercent(it.id)!=null) return localPercent(it.id)/100;
+  if (screen(it)) return watchState(it).ratio;
   if (it.kind === 'game') return (it.user?.progress || 0) / 100;
   return it.status === 'progress' ? 0.5 : 0;
 }
@@ -83,12 +82,7 @@ export function progressOf(it) {
 // Время, потраченное на произведение (часы)
 export function hoursSpent(it) {
   const m = it.meta || {}, u = it.user || {};
-  if (it.kind === 'movie') return it.status === 'done' ? (m.runtime || 110) / 60 : 0;
-  if (it.kind === 'series') {
-    const rt = m.runtime || 45;
-    const watched = it.status === 'done' && !(u.watched?.length) ? (m.episodeList?.length || m.episodes || 0) : (u.watched?.length || 0);
-    return watched * rt / 60;
-  }
+  if (screen(it)) return watchedHours(it);
   if (u.hours) return +u.hours;
   if (it.status === 'done') return m.hltb?.main || m.hltb?.avg || 0;
   if (it.status === 'progress') return ((m.hltb?.main || 0) * (u.progress || 0) / 100);

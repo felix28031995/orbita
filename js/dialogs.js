@@ -1,5 +1,7 @@
+import {choices,enabled,visible} from './sections.js';
+import {searchBooksDialog} from './book-search.js';
 // Модальные окна: добавление, оценка, подтверждение, просмотр кадров и трейлеров
-import { $, esc, h, bus, enabledSections, KIND, title, origTitle, imgUrl, thumb, today, num, clamp, sfx, toast, debounce, STATUS, reduced, fmtDate } from './util.js';
+import { $, esc, h, bus, KIND, title, origTitle, imgUrl, thumb, today, num, clamp, sfx, toast, debounce, STATUS, reduced, fmtDate } from './util.js';
 import { I, kindIcon } from './icons.js';
 import { S, API, upsert, patch } from './state.js';
 import { posterHTML } from './views.js';
@@ -37,8 +39,7 @@ export function confirmModal(text, { ok = 'Да', cancel = 'Отмена', dange
 
 /* ───────────── Добавление ───────────── */
 export function addDialog(prefill = '') {
-  const SK = { movie: 'Фильм', series: 'Сериал', cartoon: 'Мульт', anime: 'Аниме', game: 'Игра', book: 'Книга' };
-  const kinds = [['auto', 'Всё'], ...enabledSections(S.settings).map(k => [k, SK[k]])];
+  const kinds=[['auto','Экран и игры'],...choices()];
   const m = openModal(`
     <div class="add">
       <h2>Добавить в коллекцию</h2>
@@ -53,7 +54,7 @@ export function addDialog(prefill = '') {
   const el = m.el;
   const q = el.querySelector('#add-q'), res = el.querySelector('#add-res');
   let kind = 'auto', results = [], sel = 0, reqId = 0;
-  const owned = c => S.items.find(i => (c.source === 'imdb' && (i.ids?.imdb === c.id)) || (c.source === 'steam' && i.ids?.steam === c.id) || (c.source === 'anilist' && String(i.ids?.anilist) === String(c.id)) || (c.source === 'ol' && i.ids?.ol === c.id) || (c.imdb && i.ids?.imdb === c.imdb));
+  const owned = c => S.items.find(i => (c.source === 'imdb' && (i.ids?.imdb === c.id)) || (c.source === 'steam' && i.ids?.steam === c.id) || (c.imdb && i.ids?.imdb === c.imdb));
   const render = () => {
     if (!results.length) { res.innerHTML = `<div class="hint">${q.value.trim().length > 1 ? 'Ничего не найдено. Попробуйте оригинальное название или выберите тип.' : 'Начните вводить название. Можно по-русски или в оригинале.'}</div>`; return; }
     res.innerHTML = results.map((c, i) => {
@@ -76,14 +77,14 @@ export function addDialog(prefill = '') {
     try {
       const r = await API.search(text, kind);
       if (id !== reqId) return;
-      results = r.results; sel = 0; render();
+      results = r.results.filter(c=>visible({kind:c.kind,meta:c})); sel = 0; render();
     } catch (e) { res.innerHTML = `<div class="hint err">Поиск недоступен: ${esc(e.message)}. Проверьте подключение к интернету.</div>`; }
     finally { if (id === reqId) el.classList.remove('loading'); }
   }, 380);
-  q.addEventListener('input', run);
+  const queue=()=>{reqId++;results=[];res.replaceChildren();el.classList.remove('loading');run()};q.addEventListener('input', queue);
   el.querySelector('#add-kind').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    kind = b.dataset.k; el.querySelectorAll('#add-kind button').forEach(x => x.classList.toggle('on', x === b)); run();
+    kind = b.dataset.k;if(kind==='book'){m.close();searchBooksDialog(q.value.trim());return;} el.querySelectorAll('#add-kind button').forEach(x => x.classList.toggle('on', x === b)); queue();
   });
   q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { sel = Math.min(results.length - 1, sel + 1); render(); e.preventDefault(); }
@@ -99,14 +100,14 @@ export function addDialog(prefill = '') {
     const status = el.querySelector('input[name=add-st]:checked').value;
     const scan = el.querySelector('#add-scan');
     scan.hidden = false;
-    const steps = c.kind === 'book' ? ['Open Library', 'Wikidata', 'Википедия', 'Автор и темы', 'Обложка'] : c.kind === 'anime' ? ['AniList', 'Wikidata', 'Википедия', 'Студия и теги', 'Постер и трейлер'] : c.kind === 'game' ? ['Steam', 'Wikidata', 'Википедия', 'HowLongToBeat', 'Обложка', 'Кадры и трейлеры'] : ['IMDb', 'Cinemeta', 'Wikidata', 'Википедия', c.kind === 'series' ? 'TVMaze · серии' : 'Рейтинги', 'Постер и трейлеры'];
+    const steps = c.kind === 'game' ? ['Steam', 'Wikidata', 'Википедия', 'HowLongToBeat', 'Обложка', 'Кадры и трейлеры'] : ['IMDb', 'Cinemeta', 'Wikidata', 'Википедия', c.kind === 'series' ? 'TVMaze · серии' : 'Рейтинги', 'Постер и трейлеры'];
     scan.innerHTML = `<div class="scan-in">
       <div class="scan-poster">${c.thumb ? `<img src="${thumb(c.thumb)}" alt="">` : ''}<i></i></div>
       <div><h3>${esc(c.titleRu || c.title)}</h3><p>Собираю данные из источников</p>
       <ol>${steps.map((s, i) => `<li style="--d:${i * 0.45}s">${esc(s)}</li>`).join('')}</ol></div></div>`;
     sfx('open');
     try {
-      const r = await API.add({ source: c.source, id: c.id, kind: c.kind, status, hint: { title: c.title, titleRu: c.titleRu, poster: c.poster, imdb: c.imdb, wikidata: c.wikidata } });
+      const r = await API.add({ source: c.source, id: c.id, kind: c.kind, status, hint: { title: c.title, titleRu: c.titleRu, poster: c.poster, imdb: c.imdb, wikidata: c.wikidata, animation:c.animation } });
       upsert(r.item);
       scan.classList.add('ok');
       sfx('ding');
@@ -132,7 +133,7 @@ export function manualDialog(prefill = '') {
       <label>Название<input name="titleRu" value="${esc(prefill)}" required autofocus></label>
       <label>Оригинальное название<input name="title"></label>
       <label>Год<input name="year" type="number" min="1890" max="2100" inputmode="numeric"></label>
-      <label>Тип<select name="kind"><option value="movie">Фильм</option><option value="series">Сериал</option><option value="game">Игра</option><option value="anime">Аниме</option><option value="book">Книга</option></select></label>
+      <label>Тип<select name="kind"><option value="movie">Фильм</option><option value="series">Сериал</option><option value="game">Игра</option></select></label><label>Анимация<select name="animation"><option value="">Нет</option><option value="anime">Аниме</option><option value="cartoon">Мультфильм</option></select></label>
       <label class="wide">Описание<textarea name="desc" rows="3"></textarea></label>
       <label class="wide file">Обложка<input name="poster" type="file" accept="image/jpeg,image/png,image/webp"></label>
     </div>
@@ -147,7 +148,7 @@ export function manualDialog(prefill = '') {
     let poster = null;
     if (file && file.size) poster = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
     try {
-      const r = await API.addManual({ titleRu: fd.get('titleRu'), title: fd.get('title'), year: fd.get('year'), kind: fd.get('kind'), desc: fd.get('desc'), poster });
+      const r = await API.addManual({ titleRu: fd.get('titleRu'), title: fd.get('title'), year: fd.get('year'), kind: fd.get('kind'), animation:fd.get('animation'), desc: fd.get('desc'), poster });
       upsert(r.item); m.close(); bus.emit('added', r.item); toast('Добавлено');
     } catch (er) { toast(er.message, { kind: 'err' }); }
   };
