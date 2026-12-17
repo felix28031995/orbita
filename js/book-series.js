@@ -38,7 +38,8 @@ export function volumeOf(item){
   const meta=item.meta||{}, author=titleKey(meta.author);
   const found=[...new Set([meta.titleRu,meta.titleOrig].flatMap(n=>byTitle.get(titleKey(n))||[]))].filter(b=>!author||titleKey(b.author)===author);
   const linked=refs.get((readingTarget(item.user?.readingUrl)||bookBookmark(item.user))?.id);
-  if(linked&&found.includes(linked))return linked;
+  // The exact reader ID also resolves abbreviated titles imported from search.
+  if(linked&&(!found.length||found.includes(linked)))return linked;
   return unique(found);
 }
 export function lookupSeries(id){

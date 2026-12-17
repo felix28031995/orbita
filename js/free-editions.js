@@ -1,3 +1,4 @@
+import {loveFantasy} from './love-fantasy.js';
 import {seriesAdditions} from './book-series-data.js';
 import {authorPicks} from './book-picks.js';
 import {verifiedFantasy,titleKey} from "./verified-fantasy.js";
@@ -17,9 +18,16 @@ const available=new Map([
  ['война и мир|лев толстой',wiki('Война_и_мир_(Толстой)')]
 ]);
 const norm=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/[«»"“”]/g,'').replace(/\s+/g,' ');
+// Only curated reader IDs qualify. A search result never grants access.
+const academyIds={4:44886,5:47794,6:53923,7:56138,8:61073};
+const onlineKey=(title,author)=>titleKey(title)+'|'+titleKey(author);
+const readers=new Map([...verifiedFantasy,...loveFantasy,...seriesAdditions.map(b=>({
+ ...b,readId:b.seriesId==='academy-curses'?academyIds[b.volume]:
+   b.seriesId==='howl'&&b.volume===2?5361:null
+}))].filter(b=>b.readId).map(b=>[onlineKey(b.title,b.author),b.readId]));
 export function freeEdition(title,author) {
- const b=verifiedFantasy.find(b=>titleKey(b.title)===titleKey(title)&&titleKey(b.author)===titleKey(author));
- if(b)return love(b.readId);
+ const id=readers.get(onlineKey(title,author));
+ if(id)return love(id);
  const at=[...authorPicks,...seriesAdditions].find(b=>b.freeReading&&titleKey(b.title)===titleKey(title)&&titleKey(b.author)===titleKey(author));
  return at?{url:at.freeReading,label:'Author.Today',priority:1}:available.get(norm(title)+'|'+norm(author))||null;
 }

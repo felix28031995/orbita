@@ -1,7 +1,9 @@
+import {loveSeries} from './love-fantasy.js';
 // IDs are stable and independent from display names. Counts below describe the main sequence.
 const E='https://eksmo.ru/cicle/akademiya-proklyatiy-ID23/';
 const A='https://author.today/work/series/';
 export const seriesData=[
+ ...loveSeries,
  {id:'academy-curses',catalogName:'Академия проклятий',title:'Академия проклятий',author:'Елена Звездная',total:8,source:E,sourceLabel:'Порядок томов у Эксмо'},
  {id:'volha',catalogName:'Мир Белории',title:'Профессия: ведьма',author:'Ольга Громыко',total:3,unit:'novel',source:'https://www.gbs.spb.ru/ru/search/detail/?id=f0a315753c8171b19c4d5f1c123011da',sourceLabel:'Трилогия в каталоге библиотеки',note:'Три основных романа о Вольхе. «Альфа-Книга» также включает сборник «Ведьмины байки» в издательскую тетралогию; «Белорские хроники» — отдельный сборник этого мира.'},
  {id:'dragon-chain',catalogName:'Драконья цепь',title:'Драконья цепь',author:'Мария Самтенко',total:3,source:A+'31813',sourceLabel:'Список цикла от автора',note:'Автор перечисляет три основных расследования. «Похищенная в летний полдень» — самостоятельная история в том же мире.'},

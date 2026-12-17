@@ -1,4 +1,4 @@
-import {seriesIdFor,seriesProgress,seriesCountLabel,volumeOf} from './book-series.js';
+import {lookupSeries,seriesIdFor,seriesCountLabel,volumeOf} from './book-series.js';
 import {openBookSeries} from './book-series-ui.js';
 import {rememberAutoChoice} from './reader/auto-queue.js';
 import {attachOpenLookup} from './open-edition.js';
@@ -8,7 +8,7 @@ import {esc, bus, toast, title} from './util.js';
 import {readingTarget,bookBookmark,readingLocation} from './reading-url.js';
 import {freeEdition,lookForLoveRead} from './free-editions.js';
 import {bookCover,coverFor,downloadBookCover,normalizeBook} from './book-covers.js';
-import {buildBookRecommendations, topics, findCatalogBook} from './book-recs.js';
+import {buildBookRecommendations, focuses, recKey, topics, findCatalogBook} from './book-recs.js';
 
 let recsRoot;
 bus.on('items',()=>{ if(recsRoot?.closest('.page.on')) renderBookRecommendations(recsRoot); });
@@ -55,7 +55,7 @@ export function addBookDialog(prefill='', suggestion=null) {
   const readingFor=(name,author)=>{
     if(match&&keyOf(name,author)===keyOf(match.title,match.author)){
       if(otherLanguage)return '';
-      const chosen=readingTarget(match.link);
+      const chosen=readingTarget(match.link||match.free?.url);
       if(chosen?.provider==='LoveRead')return match.keepPage?chosen.url:chosen.startUrl;
     }
     return freeEdition(name,author)?.url||'';
@@ -199,38 +199,78 @@ export function bindBookReading(el,it) {
   };
 }
 
-export function renderBookRecommendations(root){
+export function renderBookRecommendations(root,limit=9){
   recsRoot=root;
-  const rec=buildBookRecommendations(S.items,[],true,S.settings.bookTaste);
-  const empty='Пока нет подходящих книг с бесплатным полным текстом. Можно изменить ответы в тесте вкуса или найти книгу через поиск.';
-  const group=(id,label,lead='')=>{
-    const rows=rec.rows.filter(r=>r.family===id);
-    if(!rows.length)return '';
-    return `<section class="book-rec-group"><h2>${label}</h2>${lead?'<p class="muted small">'+lead+'</p>':''}<div class="book-recs">${rows.map(row=>{
-      const id=seriesIdFor(row), series=id&&seriesProgress(id,S.items);
-      if(series){
-        const first=series.main[0]?.book||row;
-        return `<article class="d-sec book-rec" data-family="${row.family}" data-series-card="${esc(id)}">${bookCover(row.continuation?row:first)}<span class="eyebrow">Серия · ${esc(seriesCountLabel(series))}</span><h2>${esc(series.title)}</h2><p>${esc(series.author)}</p>
-          ${row.continuation&&series.next?'<p class="series-next">Следующий том: '+esc(series.next.book.volume)+'</p>':''}
-          <p class="book-why">${esc(row.reason)}</p>
-          ${row.referenceRating>=8?'<p class="small muted">Ваша оценка книги, с которой сравниваем: '+esc(row.referenceRating)+'/10.</p>':''}
-          <p class="small muted">Том ${esc(row.volume)} бесплатно · ${esc(row.free.label)}${row.onlineOnly?', только онлайн':''}. Доступ к остальным томам может отличаться.</p>
-          <button type="button" class="btn primary" data-open-series="${esc(id)}">Открыть серию</button></article>`;
-      }
-      const idx=rec.rows.indexOf(row), read=row.free.url?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(row.free.url)+'">Читать · '+esc(row.free.label)+'</a>':'<p class="small muted">Полный текст · '+esc(row.free.label)+'. Загрузится при добавлении на полку.</p>';
-      return `<article class="d-sec book-rec" data-family="${id}">
-        ${bookCover(row)}<span class="eyebrow">${esc(row.genre)}</span><h2>${esc(row.title)}</h2><p>${esc(row.author)}</p>
-        <p class="book-why">${esc(row.reason)}</p>
-        ${row.referenceRating>=8?'<p class="small muted">Ваша оценка книги, с которой сравниваем: '+esc(row.referenceRating)+'/10.</p>':''}
-        ${row.source&&row.free?'<a class="muted small" href="'+esc(row.source)+'" rel="noopener noreferrer" target="_blank">Об издании</a>':''}
-        ${row.onlineOnly?'<p class="small muted book-access">Только онлайн на LoveRead'+(row.paidElsewhere?' (у издателя платно)':'')+'. Файл не скачивается. Место чтения запомнится, когда вы сохраните ссылку на страницу в карточке книги.</p>':''}
-        <div class="book-row">${read}<button class="btn" data-rec="${idx}">В список чтения</button></div></article>`;
-    }).join('')}</div></section>`;
+  const prefs=S.settings.bookDiscovery||{};
+  const hidden=Array.isArray(prefs.hidden)?prefs.hidden:[];
+  const rec=buildBookRecommendations(S.items,[],true,S.settings.bookTaste,{...prefs,hidden,limit});
+  const switches={loveOnly:'Только LoveRead',fantasy:'Только фэнтези',academy:'Как в «Академии проклятий»',...focuses};
+  if(rec.dislikedAcademy)delete switches.academy;
+  const active={...prefs,academy:rec.academy,fantasy:rec.fantasy};
+  const card=(row)=>{
+    const idx=rec.rows.indexOf(row),id=seriesIdFor(row),series=id&&lookupSeries(id);
+    const read=row.free.url?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(row.free.url)+'">Читать · '+esc(row.free.label)+' ↗</a>':'';
+    const name=series?.title||row.title;
+    const sub=series?'Том '+row.volume+' · '+seriesCountLabel({...series,known:series.members.filter(b=>!b.supplement).length}):row.genre;
+    return `<article class="d-sec book-rec" data-family="${row.family}" ${id?'data-series-card="'+esc(id)+'"':''}>
+      ${bookCover(row)}
+      <span class="eyebrow">${esc(row.free.label)} · ${esc(sub)}</span>
+      <h2>${esc(name)}</h2>
+      ${series&&name!==row.title?'<p class="series-next">'+esc(row.title)+'</p>':''}
+      <p>${esc(row.author)}</p>
+      ${row.hits.length?'<p class="small series-next">'+esc(row.hits.join(' · '))+'</p>':''}
+      <p class="book-why">${esc(row.reason)}</p>
+      ${row.referenceRating>=8?'<p class="small muted">Ваша оценка «'+esc(row.reference)+'» — '+esc(row.referenceRating)+'/10.</p>':''}
+      ${row.source?'<a class="muted small" href="'+esc(row.source)+'" rel="noopener noreferrer" target="_blank">Об издании ↗</a>':''}
+      ${row.fileRecord?'<p class="small muted">Файл загрузится при добавлении на полку.</p>':''}
+      <div class="book-row">${read}
+        <button type="button" class="btn" data-rec="${idx}">${series?'Добавить том':'В список чтения'}</button>
+        ${series?'<button type="button" class="btn" data-open-series="'+esc(id)+'">Открыть серию</button>':''}
+      </div>
+      <button type="button" class="link small" data-dismiss="${idx}">${series?'Скрыть серию':'Скрыть книгу'}</button>
+    </article>`;
   };
-  root.innerHTML=`<h1>Что дальше</h1><p class="muted">${rec.personal?'Подборка по книжному тесту, оценкам, избранному и истории чтения. Сравниваем темы, сеттинг, сюжет и манеру рассказа.':'Стартовая подборка. Добавьте любимые книги и поставьте оценки, тогда рекомендации будут сравниваться с ними.'}</p>
-  <button class="btn" type="button" data-taste>Тест вкуса</button>
-  <p class="muted small">Только бесплатный полный текст на русском: файл для встроенной читалки или онлайн на LoveRead. Отрывки и книги, которые есть только платно, сюда не попадают. Для серии проверяем именно тот том, с которого вам продолжать.</p>
-  ${rec.rows.length?group('next','Следующий том')+group('similar',rec.personal?'Похожие книги':'Что попробовать'):'<p>'+empty+'</p>'}`;
+  function group(id,label){
+    const rows=rec.rows.filter(r=>r.family===id);
+    return rows.length?`<section class="book-rec-group"><h2>${label}</h2><div class="book-recs">${rows.map(card).join('')}</div></section>`:'';
+  }
+  root.innerHTML=`<h1>Что дальше</h1>
+    <p class="muted">Учитываем ваши оценки и историю чтения. Выберите, что сейчас важнее в книге.</p>
+    <div class="tt-chips" role="group" aria-label="Настроить подбор">
+      ${Object.entries(switches).map(([k,label])=>`<button type="button" class="tt-chip${active[k]?' on':''}" data-choice="${k}" aria-pressed="${!!active[k]}">${esc(label)}</button>`).join('')}
+    </div>
+    <div class="book-row"><button class="btn" type="button" data-taste>Тест вкуса</button>
+      ${hidden.length?'<button type="button" class="link" data-restore>Вернуть скрытые ('+hidden.length+')</button>':''}
+    </div>
+    <p class="muted small">LoveRead открывается в новой вкладке. Для продолжения сохраните номер страницы в карточке книги. Наличие текста зависит от сайта.</p>
+    ${rec.rows.length?group('next','Следующий том')+group('similar',rec.personal?'Похожие книги':'Что попробовать'):
+      '<p role="status">Совпадений пока нет. Измените фильтры или найдите книгу по названию.</p>'}
+    ${rec.more?'<button class="btn" type="button" data-more-books>Показать ещё</button>':''}
+    <button class="btn ghost" type="button" data-love-search>Поиск по LoveRead</button>`;
+  async function update(change,keepLimit=false){
+    root.querySelectorAll('[data-choice],[data-dismiss],[data-restore]').forEach(b=>b.disabled=true);
+    try{
+      S.settings=(await API.settings({bookDiscovery:{...prefs,...change}})).settings;
+    }catch{toast('Не удалось сохранить выбор',{kind:'err'});}
+    if(root.isConnected)renderBookRecommendations(root,keepLimit?limit:9);
+  }
+  root.querySelectorAll('[data-choice]').forEach(btn=>btn.onclick=()=>{
+    const k=btn.dataset.choice;
+    return update({[k]:!active[k]});
+  });
+  root.querySelectorAll('[data-dismiss]').forEach(btn=>btn.onclick=()=>{
+    const row=rec.rows[+btn.dataset.dismiss];
+    return update({hidden:[...hidden,recKey(row)]},true);
+  });
+  const restore=root.querySelector('[data-restore]');
+  if(restore)restore.onclick=()=>update({hidden:[]});
+  const more=root.querySelector('[data-more-books]');
+  if(more)more.onclick=()=>renderBookRecommendations(root,limit+9);
+  root.querySelector('[data-love-search]').onclick=async()=>{
+    const {searchBooksDialog}=await import('./book-search.js');
+    const dialog=searchBooksDialog();
+    dialog.el.querySelector('[data-love]').click();
+  };
   root.querySelector('[data-taste]').onclick=async()=>{const {tasteTest}=await import('./pages.js');tasteTest('book')};
   root.querySelectorAll('[data-open-series]').forEach(btn=>btn.onclick=()=>openBookSeries(btn.dataset.openSeries,addBookDialog));
   root.querySelectorAll('[data-rec]').forEach(btn=>btn.onclick=()=>addBookDialog('',rec.rows[+btn.dataset.rec]));
