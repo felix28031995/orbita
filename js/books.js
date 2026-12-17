@@ -219,8 +219,11 @@ export function renderBookRecommendations(root,limit=9){
       ${series&&name!==row.title?'<p class="series-next">'+esc(row.title)+'</p>':''}
       <p>${esc(row.author)}</p>
       ${row.hits.length?'<p class="small series-next">'+esc(row.hits.join(' · '))+'</p>':''}
-      <p class="book-why">${esc(row.reason)}</p>
-      ${row.referenceRating>=8?'<p class="small muted">Ваша оценка «'+esc(row.reference)+'» — '+esc(row.referenceRating)+'/10.</p>':''}
+      ${row.description?'<p>'+esc(row.description)+'</p>':''}
+      ${row.reason?`<div class="rec-why"><h4>Почему вам понравится</h4>
+        <p class="book-why">${esc(row.reason)}</p>
+        ${row.referenceRating>=8?'<p class="small muted">Ваша оценка «'+esc(row.reference)+'» — '+esc(row.referenceRating)+'/10.</p>':''}
+      </div>`:''}
       ${row.source?'<a class="muted small" href="'+esc(row.source)+'" rel="noopener noreferrer" target="_blank">Об издании ↗</a>':''}
       ${row.fileRecord?'<p class="small muted">Файл загрузится при добавлении на полку.</p>':''}
       <div class="book-row">${read}

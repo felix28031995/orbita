@@ -92,3 +92,14 @@ test('More and hide are stable without mutating shelf or settings',()=>{
  assert.ok(!recommend(shelf,{...love,hidden:[hidden]}).rows.some(b=>recKey(b)===hidden));
  assert.deepEqual(recommend(shelf,opts),first);
 });
+
+test('Actual recommendation reasons are separate from descriptions and generic fallback',()=>{
+ const rows=recommend([academy],love).rows;
+ const hit=rows.find(r=>r.linked&&r.pitch);
+ assert.ok(hit?.reason&&hit.description);
+ assert.equal(hit.description,hit.pitch);
+ assert.ok(!hit.reason.includes(hit.description));
+ const generic=recommend([],{academy:false,fantasy:false,limit:100}).rows.find(r=>!r.linked);
+ assert.ok(generic?.description);
+ assert.equal(generic.reason,'');
+});

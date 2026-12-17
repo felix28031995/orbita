@@ -161,7 +161,7 @@ export function buildBookRecommendations(items,_extra=[],_freeOnly=true,taste={}
      if(!strongest){fromTaste=true;strongest={reason:'По тесту вкуса: '+matches.slice(0,4).join(', ')+'.'};}
    }
    if(continuation&&strongest)strongest.reason='Следующий том серии «'+c.series+'» после тома '+(c.volume-1)+'.';
-   return {...c,score,hits,fromTaste,continuation,reference:strongest?.reference,referenceRating:strongest?.rating,reason:[strongest?.reason,summary(c)].filter(Boolean).join(' ')||(c.tags.length?'Темы: '+c.tags.join(', ')+'.':'Русская классика в оригинале.'),linked:!!strongest};
+   return {...c,score,hits,fromTaste,continuation,reference:strongest?.reference,referenceRating:strongest?.rating,reason:strongest?.reason||'',description:summary(c)||(c.tags.length?'Темы: '+c.tags.join(', ')+'.':'Русская классика в оригинале.'),linked:!!strongest};
  }).sort((a,b)=>b.score-a.score||(b.free?.priority||0)-(a.free?.priority||0));
  const eligible=graded.filter(c=>c.score>0&&c.linked||c.score===0&&
    (!(hasProfile||genres.size||themes.size)||fantasyOnly||options.loveOnly));
