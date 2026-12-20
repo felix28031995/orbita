@@ -1,3 +1,4 @@
+import {showMediaPreview} from './media-preview.js';
 import {topics as bookGenres} from './book-recs.js';
 import {choices,enabled,visible,active} from './sections.js';
 import {rateBook} from './book-rating.js';
@@ -317,12 +318,13 @@ export function tasteTest(initial='media') {
 }
 
 export async function renderRecs(root, { refresh = false } = {}) {
+  const anchor=recsState.anchor||'';
   let refreshT = null;
   const scheduleRefresh = () => {
     clearTimeout(refreshT);
     refreshT = setTimeout(async () => {
       recsState.updating = true; root.querySelector('.recs-upd')?.classList.add('on');
-      try { recsState.data = await API.recs(); } catch (e) { toast(e.message, { kind: 'err' }); }
+      try { const next = await API.recs(false,anchor); if((recsState.anchor||'')===anchor)recsState.data = next; } catch (e) { toast(e.message, { kind: 'err' }); }
       recsState.updating = false;
       if (root.isConnected) draw({ flip: true });
     }, 650);
@@ -338,6 +340,8 @@ export async function renderRecs(root, { refresh = false } = {}) {
       root.querySelectorAll('.rec[data-key]').forEach(c => oldPos.set(c.dataset.key, c.getBoundingClientRect()));
       root.querySelectorAll('.taste-bars [data-g]').forEach(b => oldBars.set(b.dataset.g, b.querySelector('u').style.width));
     }
+    const references=S.items.filter(it=>['movie','series','game'].includes(it.kind)&&visible(it))
+      .sort((a,b)=>(b.user?.rating?.overall||0)-(a.user?.rating?.overall||0)||Number(!!b.favorite)-Number(!!a.favorite)||title(a).localeCompare(title(b),'ru'));
     const pending = toRate();
     const tasteMax = d?.profile?.topGenres?.[0]?.w || 1;
     root.innerHTML = `
@@ -357,6 +361,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
           <div class="qr-a">${it.status !== 'done' ? `<button class="btn xs" data-seen>${I.check || '✓'}<span>${seenWord(it.kind)}</span></button>` : ''}<button class="btn xs ghost" data-drop>Не моё</button><button class="btn xs ghost" data-full title="Подробная оценка">⋯</button></div>
         </article>`).join('')}</div>
       </section>` : ''}
+      <label class="rec-anchor"><span>Подобрать похожее на</span><select data-rec-anchor aria-label="Образец для сравнения по 40 критериям"><option value="">По всему моему вкусу</option>${references.map(it=>`<option value="${esc(it.id)}" ${String(it.id)===anchor?'selected':''}>${esc(title(it))} · ${esc(KIND[it.kind])}</option>`).join('')}</select></label>
       <div class="toolbar">
         <div class="seg">${[['all','Всё'],...choices().filter(([k])=>k!=='book')].map(([k, v]) => `<button data-k="${k}" class="${recsState.kind === k ? 'on' : ''}">${v}</button>`).join('')}</div>
         <div class="seg mood" title="Под настроение">${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" class="${recsState.mood === k ? 'on' : ''}">${v.label}</button>`).join('')}</div>
@@ -367,17 +372,17 @@ export async function renderRecs(root, { refresh = false } = {}) {
       ${recsState.loading ? `<div class="recs-loading"><div class="scanner"></div><p>Анализирую ваш вкус и перебираю каталоги…</p><div class="recs-grid">${Array.from({ length: 6 }, () => '<div class="rec sk"></div>').join('')}</div></div>` : ''}
       ${recsState.err ? `<div class="empty"><h2>Не удалось получить рекомендации</h2><p>${esc(recsState.err)}</p></div>` : ''}
       ${!recsState.loading && d ? `<div class="recs-grid">${list.map((c, i) => `<article class="rec k-${c.kind} ${c.surprise ? 'surprise' : ''} ${flip ? 'noanim' : ''}" style="--i:${i}" data-key="${c.source}:${c.id}">
-        <div class="rec-p"><img src="${thumb(c.poster)}" alt="" loading="lazy" onerror="this.style.opacity=0"><span class="match" style="--m:${c.match}"><b>${c.match}%</b><small>совпадение</small></span></div>
+        <div class="rec-p"><img src="${thumb(c.poster)}" alt="" loading="lazy" onerror="this.style.opacity=0">${c.match == null ? '' : `<span title="Индекс совпадения признаков, не прогноз оценки" class="match" style="--m:${c.match}"><b>${c.match}%</b><small>по вкусу</small></span>`}</div>
         <div class="rec-b"><span class="eyebrow">${kindIcon(c.kind)} ${KIND[c.kind]}${c.year ? ' · ' + c.year : ''}${c.ratingLabel ? ' · ' + esc(c.ratingLabel) : ''}</span>
           <h3>${esc(c.title)}</h3>${c.titleOrig ? `<p class="orig">${esc(c.titleOrig)}</p>` : ''}
           <p class="g">${esc(c.genres.slice(0, 3).join(', '))}</p>
           ${c.themes?.length ? `<div class="rec-th">${c.themes.slice(0, 5).map(t => `<span class="th ${c.themesHit?.includes(t) ? 'hit' : ''}">${esc(t)}</span>`).join('')}</div>` : ''}
           ${c.descRu ? `<p class="rec-d" data-more>${esc(c.descRu)}</p>` : ''}
-          <div class="rec-why"><h4>Почему вам понравится</h4>
+          <div class="rec-why"><h4>Почему в подборке</h4>
             <ul class="why">${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
             ${c.similar?.length ? `<p class="sim">Похоже на ваши ${c.similar.map(x => `<b>«${esc(x.title)}»</b>${x.rating != null ? ` <span class="sr">${String(x.rating).replace('.', ',')}/10</span>` : x.fav ? ' <span class="sr">★</span>' : ''}`).join(' и ')} — общее: ${esc([...new Set(c.similar.flatMap(x => x.shared))].slice(0, 4).join(', ').toLowerCase())}.</p>` : ''}
           </div>
-          <div class="rec-a">${whereButton(c,'btn sm')}<button class="btn sm primary" data-add>${I.plus}<span>В планы</span></button><button class="btn sm" data-seen>${seenWord(c.kind)}</button><button class="btn sm ghost" data-hide>Не интересно</button></div>
+          <div class="rec-a"><button type="button" class="btn sm" data-preview>Подробнее</button>${whereButton(c,'btn sm')}<button class="btn sm primary" data-add>${I.plus}<span>В планы</span></button><button class="btn sm" data-seen>${seenWord(c.kind)}</button><button class="btn sm ghost" data-hide>Не интересно</button></div>
           <div class="rec-rate" hidden><span>Ваша оценка:</span>${stars10('sm')}<button class="btn xs ghost" data-norate>Без оценки</button></div>
         </div></article>`).join('')}</div>${!list.length ? '<div class="empty"><h2>Пока нечего предложить</h2><p>Оцените несколько произведений или добавьте больше в коллекцию.</p></div>' : ''}` : ''}`;
 
@@ -394,6 +399,10 @@ export async function renderRecs(root, { refresh = false } = {}) {
 
     root.querySelectorAll('.seg [data-k]').forEach(b => b.onclick = () => { recsState.kind = b.dataset.k; draw(); });
     root.querySelectorAll('.seg [data-mood]').forEach(b => b.onclick = () => { recsState.mood = b.dataset.mood; localStorage.setItem('orbita.mood', recsState.mood); draw(); });
+    root.querySelector('[data-rec-anchor]').onchange = e => {
+      recsState.anchor=e.target.value;recsState.data=null;recsState.kind='all';recsState.mood='any';
+      renderRecs(root);
+    };
     root.querySelector('[data-refresh]').onclick = () => renderRecs(root, { refresh: true });
     root.querySelector('[data-known]').onclick = async () => { const n = await knownDialog(); if (n) scheduleRefresh(); };
     root.querySelector('[data-taste]').onclick = () => tasteTest();
@@ -426,6 +435,7 @@ export async function renderRecs(root, { refresh = false } = {}) {
       const key = card.dataset.key; const ci = key.indexOf(':'); const source = key.slice(0, ci), id = key.slice(ci + 1);
       const c = recsState.data.list.find(x => x.source === source && x.id === id);
       const fly = () => { recsState.data.list = recsState.data.list.filter(x => x !== c); setTimeout(() => { card.style.transition = 'opacity .4s, transform .4s'; card.style.opacity = 0; card.style.transform = 'scale(.9)'; }, 600); };
+      card.querySelector('[data-preview]')?.addEventListener('click',()=>showMediaPreview(c));
       card.querySelector('[data-where]')?.addEventListener('click',()=>previewOffers(c));
       card.querySelector('[data-add]').onclick = async (e) => {
         const btn = e.currentTarget; btn.disabled = true; btn.querySelector('span').textContent = 'Добавляю…';
@@ -461,7 +471,14 @@ export async function renderRecs(root, { refresh = false } = {}) {
   };
   if (!recsState.data || refresh) {
     recsState.loading = true; recsState.err = null; draw();
-    try { recsState.data = await API.recs(refresh); } catch (e) { recsState.err = e.message; }
+    try {
+      const result=await API.recs(refresh,anchor);
+      if(!root.isConnected||(recsState.anchor||'')!==anchor)return;
+      recsState.data=result;
+    } catch (e) {
+      if(!root.isConnected||(recsState.anchor||'')!==anchor)return;
+      recsState.err=e.message;
+    }
     recsState.loading = false;
   }
   if (root.isConnected) draw();

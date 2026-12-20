@@ -28,7 +28,13 @@ export const API = {
   undelete: (id) => api(`/api/items/${id}/undelete`, { method: 'POST' }),
   refresh: (id) => api(`/api/items/${id}/refresh`, { method: 'POST' }),
   refreshAll: () => api('/api/refresh-all', { method: 'POST' }),
-  recs: (refresh) => api('/api/recs' + (refresh ? '?refresh=1' : '')),
+  recs: (refresh, similar) => {
+    const q=new URLSearchParams();
+    if(refresh)q.set('refresh','1');
+    if(similar)q.set('similar',similar);
+    return api('/api/recs'+(q.size?'?'+q:''));
+  },
+  recInfo: ({source,id,kind}) => api('/api/rec-info?'+new URLSearchParams({source,id,kind})),
   hideRec: (key) => api('/api/recs/hide', { method: 'POST', body: { key } }),
   popular: (kind, sort, page) => api(`/api/popular?kind=${kind}&sort=${sort}&page=${page}`),
   settings: (s) => api('/api/settings', { method: 'PUT', body: s }),
